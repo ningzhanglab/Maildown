@@ -8,6 +8,11 @@ Exact file diffs live in Git history. Use [records/](records/README.md) only whe
 
 ## [2.11.1] - 2027-01-01
 
+### Changed
+- The app icon has a darker background, so it is easier to see at small sizes ([#8](https://github.com/ningzhanglab/Maildown/pull/8)).
+
+## [2.11.0] - 2027-01-01
+
 The first public release.
 
 ### Added
