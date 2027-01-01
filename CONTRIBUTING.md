@@ -22,6 +22,19 @@ Use Git history for routine edits. Update [CHANGELOG.md](CHANGELOG.md) when a ch
 
 Do not submit passwords, tokens, personal or confidential data, or material you do not have rights to publish.
 
+## Building
+
+On a Mac with [Rust](https://rustup.rs) and the Xcode Command Line Tools:
+
+```sh
+rustup target add aarch64-apple-darwin
+scripts/build-mac.sh
+```
+
+The app is written to `dist/Maildown.app`. `scripts/cross-build.sh` builds the same app on Linux; its header lists the tools it needs.
+
+The app was first called MailShelf. Its settings folder (`~/Library/Application Support/MailShelf`) and bundle identifier keep that name on purpose, because changing them would lose existing mailboxes and sign-ins.
+
 ## Project-specific checks
 
 The end-to-end test runs on Linux, because the same code also builds against WebKitGTK. On Ubuntu 24.04:
