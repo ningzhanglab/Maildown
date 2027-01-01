@@ -33,6 +33,6 @@ cargo build --locked
 xvfb-run -a -s "-screen 0 1240x800x24" python3 tests/smoke.py
 ```
 
-It does not cover the Mac-only parts: menus, the Dock badge, window controls, downloads and real Outlook or Gmail sign-in. Check those by hand on a Mac and say so in the pull request.
+It does not cover the Mac-only parts: menus, window controls, pop-up windows, downloads and real Outlook or Gmail sign-in. Check those by hand on a Mac and say so in the pull request.
 
 When you add interface text, add it to both `zh` and `en` in `ui/app.js`. Menu text is in `build_menu` in `src/main.rs`.

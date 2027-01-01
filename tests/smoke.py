@@ -5,6 +5,9 @@ Needs libwebkit2gtk-4.1-dev and libxdo-dev to build, xvfb and xdotool to run:
     cargo build && xvfb-run -a -s "-screen 0 1240x800x24" python3 tests/smoke.py
 The debug build reads interface commands from standard input.
 """
+import ctypes
+import socket
+import struct
 import http.server
 import json
 import os
@@ -21,6 +24,16 @@ HOME = Path(tempfile.mkdtemp())
 DATA = HOME / "maildown-data"
 DATA.mkdir()
 GIF = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+PAGES = {
+    "/popups": """<title>Popups</title><body style="margin:0">
+        <div style="position:fixed;inset:0 0 66% 0" onclick="open('/compose', '', 'width=500,height=400')">compose</div>
+        <div style="position:fixed;inset:34% 0 33% 0" onclick="open('/signed-in', '', 'width=500,height=400')">sign in</div>
+        <div style="position:fixed;inset:67% 0 0 0" onclick="const w = open('about:blank'); setTimeout(() => { w.location = 'https://example.com/blank' }, 200)">link</div>""",
+    "/compose": """<title>Compose</title><body style="margin:0">
+        <a target="_blank" href="https://example.com/from-popup" style="position:fixed;inset:0">link</a>""",
+    "/signed-in": "<title>Done</title><script>setTimeout(() => window.close(), 600)</script>",
+    "/draft": "<title>Draft</title><textarea>An unfinished message</textarea>",
+}
 hits, output, failures = {}, [], []
 
 
@@ -54,6 +67,9 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         script = ('fetch("/bridge?" + typeof window.ipc); setTimeout(() => { location = "mailto:x@example.com" }, 300)'
                   if self.path == "/b" else "")
+        if self.path in PAGES:
+            self.wfile.write(PAGES[self.path].encode())
+            return
         link = (f'href="http://localhost:{server.server_port}/elsewhere"' if self.path == "/c"
                 else 'target="_blank" href="https://example.com/x"')
         title = "Budget (2026)" if self.path == "/c" else "Inbox (3)"
@@ -75,8 +91,8 @@ def config():
     return json.loads((DATA / "mailboxes.json").read_text())
 
 
-def start():
-    app = subprocess.Popen([ROOT / "target/debug/maildown"], env={**os.environ, "HOME": str(HOME)},
+def start(**env):
+    app = subprocess.Popen([ROOT / "target/debug/maildown"], env={**os.environ, "HOME": str(HOME), **env},
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     threading.Thread(target=lambda: output.extend(line.strip() for line in app.stdout), daemon=True).start()
     time.sleep(4)
@@ -174,6 +190,73 @@ click(600, 400)
 check("the mailbox goes back to its own page", "/elsewhere" in hits and len(hits["/elsewhere"]) == 2, hits.get("/elsewhere"))
 do(app, "select", d["id"], 2)
 check("a school sign-in page stays in the app", "/school" in hits and not any("/school" in line for line in output), output)
+stop(app)
+
+def windows():
+    found = subprocess.run(["xdotool", "search", "--onlyvisible", "--name", "127.0.0.1"], capture_output=True, text=True)
+    return found.stdout.split()
+
+
+def ask_to_close(window):
+    """What clicking a window's close button does. xdotool can only destroy windows, which kills the app."""
+    x = ctypes.CDLL("libX11.so.6")
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    x.XInternAtom.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int]
+    x.XInternAtom.restype = ctypes.c_ulong
+    x.XSendEvent.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int, ctypes.c_long, ctypes.c_void_p]
+    x.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    display = x.XOpenDisplay(None)
+    protocols, delete = (x.XInternAtom(display, name, 0) for name in (b"WM_PROTOCOLS", b"WM_DELETE_WINDOW"))
+    event = struct.pack("@iLiPLLi5l", 33, 0, 1, display, int(window), protocols, 32, delete, 0, 0, 0, 0)
+    x.XSendEvent(display, int(window), 0, 0, ctypes.create_string_buffer(event, 192))
+    x.XCloseDisplay(display)
+
+
+def closed_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+e, f = mailbox("E", "工作", "/popups"), mailbox("F", "工作", "/a")
+f["url"] = f"http://127.0.0.1:{closed_port()}/"
+(DATA / "mailboxes.json").write_text(json.dumps(dict(items=[e, f], selected=e["id"], pendingDelete=[])))
+app = start()
+click(600, 120)
+check("a pop-up shows its domain in the title", "POPUP 127.0.0.1 — Compose" in output and len(windows()) == 1, output[-4:])
+for window in windows():
+    subprocess.run(["xdotool", "mousemove", "--window", window, "200", "200", "click", "1"])
+    time.sleep(1)
+check("links in a pop-up open in the default browser", output.count("OUTSIDE https://example.com/from-popup") == 1, output[-4:])
+for window in windows():
+    ask_to_close(window)
+    time.sleep(1)
+check("a pop-up can be closed", windows() == [] and app.poll() is None, windows())
+click(600, 400)
+time.sleep(1.5)
+check("a pop-up closes when its page asks to", "POPUP 127.0.0.1 — Done" in output and windows() == [], output[-4:])
+click(600, 700)
+check("a blank pop-up that leads elsewhere is handed over", "OUTSIDE https://example.com/blank" in output, output[-4:])
+do(app, "select", f["id"], 2)
+check("a page that can't connect is reported right away", f"FAIL {f['id']}" in output, output[-4:])
+stop(app)
+
+g, h = mailbox("G", "工作", "/a"), mailbox("H", "工作", "/draft")
+(DATA / "mailboxes.json").write_text(json.dumps(dict(items=[g, h, c], selected=g["id"], pendingDelete=[])))
+app = start(MAILDOWN_IDLE_SECS="2")
+do(app, "select", h["id"], 2)
+do(app, "select", c["id"], 7)
+check("a mailbox left alone goes to sleep", f"SLEEP {g['id']}" in output, output[-4:])
+check("one with unfinished text stays awake", f"SLEEP {h['id']}" not in output)
+check("the one on screen stays awake", f"SLEEP {c['id']}" not in output)
+visits = len(hits["/a"])
+do(app, "select", g["id"], 2)
+check("a sleeping mailbox wakes up signed in", len(hits["/a"]) == visits + 1 and hits["/a"][-1] == "who=a", hits["/a"][-2:])
+do(app, "hide", wait=6)
+check("with the window closed, the current one sleeps too", output.count(f"SLEEP {g['id']}") == 2, output[-4:])
+visits = len(hits["/a"])
+do(app, "reveal", wait=3)
+check("it is back when the window opens", len(hits["/a"]) == visits + 1, hits["/a"][-2:])
 stop(app)
 
 (DATA / "mailboxes.json").write_text("{broken")

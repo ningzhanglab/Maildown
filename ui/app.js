@@ -13,7 +13,7 @@ const TEXT = {
     rejected: 'Google 不允许在这里登录。请在邮箱设置里改用 Chrome 打开。',
     needName: '请填写名称。', needUrl: '请填写完整网址，以 https:// 开头。', badUrl: '网址要以 https:// 开头，并且不能包含密码。',
     noBrowser: '没有找到 Chrome、Edge 或 Brave，请先安装其中一个。', browserFailed: '浏览器没有启动，请重试。', viewFailed: '页面无法创建，请重新打开软件。',
-    downloaded: '已存到“下载”：', downloadFailed: '下载没有完成，请重试：',
+    downloaded: '已存到“下载”：', downloadFailed: '下载没有完成，请重试：', offline: '没有连上，请检查网络。',
     site: '当前网站', renameName: '双击重命名', renameGroup: '重命名分类',
     preset: { work: ['工作 Outlook', '工作'], outlook: ['个人 Outlook', '个人'], gmail: ['个人 Gmail', '个人'], custom: ['', '个人'] }, groups: {},
   },
@@ -29,7 +29,7 @@ const TEXT = {
     rejected: 'Google doesn’t allow signing in here. In mailbox settings, choose Open in Chrome instead.',
     needName: 'Enter a name.', needUrl: 'Enter a full address starting with https://.', badUrl: 'The address must start with https:// and can’t contain a password.',
     noBrowser: 'Chrome, Edge or Brave wasn’t found. Install one of them first.', browserFailed: 'The browser didn’t start. Try again.', viewFailed: 'The page couldn’t be created. Reopen Maildown.',
-    downloaded: 'Saved to Downloads: ', downloadFailed: 'Download didn’t finish. Try again: ',
+    downloaded: 'Saved to Downloads: ', downloadFailed: 'Download didn’t finish. Try again: ', offline: 'Couldn’t connect. Check your network.',
     site: 'Current site', renameName: 'Double-click to rename', renameGroup: 'Rename group',
     preset: { work: ['Work Outlook', 'Work'], outlook: ['Personal Outlook', 'Personal'], gmail: ['Personal Gmail', 'Personal'], custom: ['', 'Personal'] },
     groups: { 工作: 'Work', 个人: 'Personal', 学校: 'School', 其他: 'Other' },
@@ -136,8 +136,6 @@ function row(m) {
   b.style.setProperty('--c', m.color)
   b.dataset.id = m.id
   b.setAttribute('aria-current', String(m.id === state.selected))
-  const max = state.collapsed ? 99 : 9999
-  if (m.unread) b.append(el('span', { className: 'count', textContent: m.unread > max ? `${max}+` : m.unread }))
   b.onclick = (e) => {
     if (e.detail === 2 && !state.collapsed) return rename(b, m.name, 40, (name) => send('rename', { id: m.id, name }))
     if (e.detail > 1) return

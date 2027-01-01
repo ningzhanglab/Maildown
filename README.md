@@ -9,7 +9,7 @@ It is a focused browser, not a mail client: there is no combined inbox, search a
 ## Features
 
 - A separate sign-in for every mailbox
-- A sidebar with groups (Personal and Work by default), each site's own icon and unread counts; it collapses to icons only
+- A sidebar with groups (Personal and Work by default), and each site's own icon; it collapses to icons only
 - Rename a mailbox by double-clicking it, or a group by clicking its title
 - Links and jumps to other websites open in your default browser
 - English and Chinese, following the system language or set from the menu
@@ -56,16 +56,19 @@ Closing the window only hides it. `⌘Q` quits.
 
 ## Limitations
 
-- Unread counts are read from the inbox page's title, so some sites show none, and only mailboxes opened since launch are counted.
+- Each open mailbox is a full web page and can use several hundred MB. One you have not looked at for 10 minutes is put to sleep to free that memory, and loads again when you open it. It stays awake while it has unfinished text, a pop-up window or a download. Closing the window lets the current mailbox sleep too.
+- Passkeys do not work: Apple must approve an app before it can use them on other websites.
 - Google or a school may refuse to sign in inside the app, and passkeys may not work. Use the Chrome option in that case.
-- Pop-up windows, such as a separate compose window, do not show a domain, and links inside them stay in that window.
+- Pop-up windows, such as a separate compose window, show the domain at the start of their title. Links to other sites open in the default browser.
 
 ## Repository structure
 
 | Path | Contents |
 |---|---|
 | `src/main.rs` | The app: windows, mailboxes, storage and menus |
-| `src/sites.rs` | Rules for which sites stay in the app and how unread counts are read |
+| `src/popup.rs` | Windows opened by mail pages |
+| `src/mac.rs` | Mac notices for failed loads and pages that close themselves |
+| `src/sites.rs` | Rules for which sites stay in the app |
 | `ui/` | The sidebar and forms (HTML, CSS, JavaScript), built into the app |
 | `mac/` | App metadata and icon (edit `icon.svg`, then run `scripts/make-icon.py`) |
 | `scripts/` | Build scripts; `cross/` is only for building on Linux |
@@ -81,4 +84,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), and [AGENTS.md](AGENTS.md) for AI agents
 
 ## License
 
-No license has been chosen yet; see [LICENSE_GUIDANCE.md](LICENSE_GUIDANCE.md). Outlook, Gmail and their icons belong to their owners. The icons are downloaded from the official sites at run time and are not included here.
+[MIT](LICENSE). Outlook, Gmail and their icons belong to their owners. The icons are downloaded from the official sites at run time and are not included here.
