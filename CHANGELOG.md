@@ -19,6 +19,9 @@ Only a maintainer decides when to make a release; until then, entries stay under
 ### Changed
 - The app icon has a darker background, so it is easier to see at small sizes ([#8](https://github.com/ningzhanglab/Maildown/pull/8)).
 
+### Fixed
+- Closing the window with the settings form open now frees the mailbox's memory too, and the mailbox on screen sleeps sooner when the Mac is short of memory and the window is out of sight ([#8](https://github.com/ningzhanglab/Maildown/pull/8)).
+
 ## [2.11.0] - 2027-01-01
 
 The first public release.
