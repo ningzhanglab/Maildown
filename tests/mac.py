@@ -193,7 +193,7 @@ def sign_ins():
         time.sleep(.5)
         took = [int(line.split()[1]) for line in output if line.startswith("STOPPED")]
         print(f"::notice title=Quitting::{[line for line in output if line.startswith(('PAGES', 'STOPPED'))]} {asked:.1f} s in all", flush=True)
-        check("quitting is quick", took and took[-1] < 800, output[-3:])
+        check("quitting is quick", took and took[-1] < 800 and asked < 2.5, output[-3:])
     stop(app)
     app = start()
     do(app, "select", a["id"], 2)

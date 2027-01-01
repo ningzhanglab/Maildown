@@ -180,7 +180,7 @@ fn prepare_quit(app: &AnyObject) {
         LATER
     }
     extern "C" fn wait(app: *mut c_void) {
-        let late = QUITTING.get().is_none_or(|t| t.elapsed() > Duration::from_secs(3));
+        let late = QUITTING.get().is_none_or(|t| t.elapsed() > Duration::from_millis(400));
         if OPEN.load(Ordering::SeqCst) > 0 && !late {
             unsafe { dispatch_after_f(dispatch_time(0, 20_000_000), &raw const _dispatch_main_q, app, wait) }
             return;
@@ -265,7 +265,7 @@ impl Chromium {
     /// 等网页关完、登录状态存好，再退出。
     pub fn stop(self) {
         let begun = Instant::now();
-        let end = begun + Duration::from_millis(500);
+        let end = begun + Duration::from_secs(1);
         while OPEN.load(Ordering::SeqCst) > 0 && Instant::now() < end { step() }
         for _ in 0..5 { step() }
         #[cfg(debug_assertions)]
