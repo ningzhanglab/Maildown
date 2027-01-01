@@ -12,7 +12,7 @@
 
 适用于 **Apple 芯片的 Mac，macOS 14 或更高版本**。点屏幕左上角的苹果菜单 →「关于本机」就能查看。
 
-1. 打开 [GitHub 发布页](https://github.com/ningzhanglab/Maildown/releases)。如果已有发布版本，展开最新版下方的 **Assets**，下载 Maildown 的 Mac 应用包。
+1. 打开 [GitHub 发布页](https://github.com/ningzhanglab/Maildown/releases)。如果已有发布版本，展开最新版下方的 **Assets**，下载 Maildown 的 Mac 应用包。**Maildown Chromium** 是改用 Chromium 内核的试验版，独立安装；不确定就选另一个。
 2. 在访达里打开「下载」，双击 ZIP 解压或双击 DMG 打开磁盘映像，找到 **Maildown.app**（有时只显示为 **Maildown**）。
 3. 把 **Maildown** 拖进「应用程序」，再从「应用程序」双击打开。看到「添加邮箱」就装好了。
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare the memory of both versions with the same sample page: python3 tests/memory.py
 
-Needs debug builds of dist/Maildown.app and dist/Maildown CEF.app, and sudo for `footprint`.
+Needs debug builds of dist/Maildown.app and dist/Maildown Chromium.app, and sudo for `footprint`.
 The page is made up, so the figures only compare the two engines; real mail sites differ.
 """
 import http.server
@@ -53,11 +53,11 @@ def footprint(name):
             if found:
                 size = float(found[1]) * {"K": 1 / 1024, "M": 1, "G": 1024}[found[2]]
                 total += size
-                parts.append(f"{command.split('/')[-1].replace('com.apple.WebKit.', '').replace('Maildown CEF ', '')} {size:.0f}")
+                parts.append(f"{command.split('/')[-1].replace('com.apple.WebKit.', '').replace('Maildown Chromium ', '')} {size:.0f}")
     return f"{total:.0f} MB ({', '.join(parts)})"
 
 
-for name, folder in (("Maildown", "MailShelf"), ("Maildown CEF", "Maildown CEF")):
+for name, folder in (("Maildown", "MailShelf"), ("Maildown Chromium", "Maildown CEF")):
     home = Path(tempfile.mkdtemp()).resolve()
     data = home / "Library/Application Support" / folder
     data.mkdir(parents=True)

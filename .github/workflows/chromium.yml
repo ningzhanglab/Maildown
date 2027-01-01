@@ -1,16 +1,19 @@
-# Builds and tests the trial version that shows mail pages with Chromium.
-name: Maildown CEF
+# Builds and tests "Maildown Chromium", the trial version that shows mail pages with Chromium.
+# It runs when its own files change, and before a release.
+name: Maildown Chromium
 on:
-  push:
-    branches: [cef]
+  pull_request:
+    paths: [src/chromium.rs, src/helper.rs, scripts/build-chromium.sh, .github/workflows/chromium.yml]
+  workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 concurrency:
-  group: cef
+  group: cef-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  cef:
-    name: CEF
+  chromium:
+    name: Chromium
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -27,7 +30,7 @@ jobs:
       - name: Test build
         run: |
           set -o pipefail
-          scripts/build-cef.sh debug 2>&1 | tee log.txt || { echo "::error title=Build::$(grep -v 'Compiling\|Downloaded' log.txt | tail -25 | tr '\n' ' ' | cut -c1-3000)"; exit 1; }
+          scripts/build-chromium.sh debug 2>&1 | tee log.txt || { echo "::error title=Build::$(grep -v 'Compiling\|Downloaded' log.txt | tail -25 | tr '\n' ' ' | cut -c1-3000)"; exit 1; }
       - name: End-to-end test
         env:
           MAILDOWN_ENGINE: chromium
@@ -35,7 +38,8 @@ jobs:
           set -o pipefail
           python3 tests/mac.py 2> >(tee err.txt >&2) || { echo "::error title=stderr::$(grep -v 'network_service_instance_impl\|gpu_process_host' err.txt | head -c 3000 | tr '\n' ' ')"; exit 1; }
       - name: Memory comparison
-        if: always()
+        # Only for comparing the two engines. Takes about ten minutes.
+        if: github.event_name == 'workflow_dispatch' && github.workflow == 'Maildown Chromium'
         run: |
           export MACOSX_DEPLOYMENT_TARGET=14.0
           cargo build --locked --target aarch64-apple-darwin
@@ -43,12 +47,13 @@ jobs:
           python3 tests/memory.py
       - name: Build the app
         run: |
-          scripts/build-cef.sh
-          du -sh "dist/Maildown CEF.app"
-          cd dist && ditto -c -k --keepParent "Maildown CEF.app" Maildown-CEF.zip && ls -l Maildown-CEF.zip
-          echo "::notice title=Size::$(du -sh 'Maildown CEF.app' | cut -f1) app, $(du -h Maildown-CEF.zip | cut -f1) zip"
+          scripts/build-chromium.sh
+          du -sh "dist/Maildown Chromium.app"
+          codesign --verify --strict --deep "dist/Maildown Chromium.app"
+          cd dist && ditto -c -k --keepParent "Maildown Chromium.app" Maildown-Chromium.zip && ls -l Maildown-Chromium.zip
+          echo "::notice title=Size::$(du -sh 'Maildown Chromium.app' | cut -f1) app, $(du -h Maildown-Chromium.zip | cut -f1) zip"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: Maildown-CEF
-          path: dist/Maildown-CEF.zip
+          name: Maildown-Chromium
+          path: dist/Maildown-Chromium.zip

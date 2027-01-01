@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build "Maildown CEF", the trial version that shows mail pages with Chromium: scripts/build-cef.sh [debug]
+# Build "Maildown Chromium", the trial version that shows mail pages with Chromium: scripts/build-chromium.sh [debug]
 # On a Mac with Apple silicon. Needs Rust, the Xcode Command Line Tools, CMake and Ninja.
 # Chromium itself (about 140 MB) is downloaded once into target/cef by the cef crate.
 set -euo pipefail
@@ -13,7 +13,7 @@ out=target/aarch64-apple-darwin/$kind
 framework=$(find "$CEF_PATH" -maxdepth 6 -type d -name "Chromium Embedded Framework.framework" -path "*Release*" | head -1)
 [[ -n "$framework" ]] || framework=$(find "$CEF_PATH" -maxdepth 6 -type d -name "Chromium Embedded Framework.framework" | head -1)
 
-name="Maildown CEF"
+name="Maildown Chromium"
 app="dist/$name.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
@@ -33,6 +33,10 @@ ditto "$framework" "$app/Contents/Frameworks/Chromium Embedded Framework.framewo
 # Chromium's own texts, such as menus, in the app's two languages only.
 find "$app/Contents/Frameworks/Chromium Embedded Framework.framework" -name "*.lproj" -maxdepth 4 \
   ! -name "en.lproj" ! -name "en_US.lproj" ! -name "zh_CN.lproj" ! -name "zh_TW.lproj" -prune -exec rm -rf {} +
+# The notices that Chromium and CEF ask to ship with the app.
+credits=$(find "$CEF_PATH" -maxdepth 6 -name CREDITS.html | head -1)
+cp "${credits:?CREDITS.html is missing from the CEF download}" "$app/Contents/Resources/Chromium credits.html"
+cp mac/LICENSE-CEF.txt "$app/Contents/Resources/CEF license.txt"
 for kind in "" " (GPU)" " (Renderer)" " (Plugin)" " (Alerts)"; do
   helper="$app/Contents/Frameworks/$name Helper$kind.app"
   mkdir -p "$helper/Contents/MacOS"

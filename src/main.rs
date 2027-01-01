@@ -1252,6 +1252,7 @@ fn main() {
     let home = PathBuf::from(std::env::var_os("HOME").expect("缺少 HOME"));
     #[cfg(target_os = "macos")]
     // 沿用改名前的目录，保留已有邮箱。
+    // Chromium 版沿用试验时的资料夹名，改了就要重新登录。
     let dir = home.join("Library/Application Support").join(if cfg!(feature = "chromium") { "Maildown CEF" } else { "MailShelf" });
     #[cfg(not(target_os = "macos"))]
     let dir = home.join("maildown-data");

@@ -37,7 +37,7 @@ fn owned(s: &CefStringUserfree) -> String { CefString::from(s).to_string() }
 
 // ---- 登录诊断 ----
 
-/// 试验版专用：登录出问题时，记下出错的请求和脚本错误，只存在本机，每次启动清空。
+/// 平时不记。资料夹里放了名为 `sign-in.log` 的文件时，才记下登录途中出错的请求和脚本错误，只存在本机，每次启动清空。
 /// 不记查询参数、邮箱地址和长串字符（可能是登录凭据），也不记邮箱网站本身的任何内容。
 static NOTES: OnceLock<Mutex<fs::File>> = OnceLock::new();
 
@@ -247,7 +247,8 @@ impl Chromium {
         prepare_application();
         let root = root(dir);
         let _ = fs::create_dir_all(&root);
-        if let Ok(file) = fs::File::create(dir.join("sign-in.log")) { let _ = NOTES.set(Mutex::new(file)); }
+        let log = dir.join("sign-in.log");
+        if log.exists() && let Ok(file) = fs::File::create(log) { let _ = NOTES.set(Mutex::new(file)); }
         let path = |p: PathBuf| CefString::from(p.to_string_lossy().as_ref());
         let settings = Settings {
             external_message_pump: 1,
@@ -544,7 +545,7 @@ wrap_request_handler! {
 
         fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, _is_navigation: i32, _is_download: i32, request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
             let mail = |url: &str| place(url, "") == Place::Mail;
-            (!mail(&owned(&request?.url())) && !mail(&text(request_initiator))).then(Watch::new)
+            (NOTES.get().is_some() && !mail(&owned(&request?.url())) && !mail(&text(request_initiator))).then(Watch::new)
         }
 
         fn on_render_process_terminated(&self, browser: Option<&mut Browser>, _status: TerminationStatus, _error_code: i32, _error_string: Option<&CefString>) {

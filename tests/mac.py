@@ -22,13 +22,13 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# MAILDOWN_ENGINE=chromium tests "Maildown CEF" instead.
+# MAILDOWN_ENGINE=chromium tests "Maildown Chromium" instead.
 CHROMIUM = os.environ.get("MAILDOWN_ENGINE") == "chromium"
-NAME = "Maildown CEF" if CHROMIUM else "Maildown"
+NAME = "Maildown Chromium" if CHROMIUM else "Maildown"
 APP = ROOT / f"dist/{NAME}.app/Contents/MacOS/{NAME}"
 # The interface has a web process of its own in WebKit, which is not counted for Chromium.
 UI = 0 if CHROMIUM else 1
-PROCESS = "Maildown CEF Helper .Renderer." if CHROMIUM else "com.apple.WebKit.WebContent"
+PROCESS = "Maildown Chromium Helper .Renderer." if CHROMIUM else "com.apple.WebKit.WebContent"
 SHOTS = ROOT / "dist/screenshots"
 HOME = Path(tempfile.mkdtemp())
 DATA = HOME / "Library/Application Support" / ("Maildown CEF" if CHROMIUM else "MailShelf")
@@ -300,6 +300,18 @@ def sleeping():
     stop(app)
 
 
+def way_out():
+    """The button for when you can't sign in here."""
+    if not os.environ.get("GITHUB_ACTIONS") or not Path("/Applications/Google Chrome.app").exists():
+        return  # It opens Chrome, which would be a surprise on your own Mac.
+    app = start(mailbox("/a"))
+    do(app, "useBrowser", wait=3)
+    check("the mailbox moves to a browser window", config()["items"][0]["mode"] == "browser", config())
+    check("the browser has its own profile for it", (DATA / "BrowserProfiles" / config()["items"][0]["id"]).exists())
+    stop(app)
+    subprocess.run(["pkill", "-f", str(DATA / "BrowserProfiles")], check=False)
+
+
 def updates():
     if CHROMIUM:
         return  # The trial version does not look for updates.
@@ -312,7 +324,7 @@ def updates():
     stop(app)
 
 
-for group in (sign_ins, links, failing, sleeping, updates):
+for group in (sign_ins, links, failing, sleeping, updates, way_out):
     try:
         group()
     except Exception:
