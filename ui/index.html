@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Maildown</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<aside id="side">
+  <div class="head">
+    <button data-do="back" data-tip="back"><svg viewBox="0 0 16 16"><path d="M9.8 3.5 5.3 8l4.5 4.5"/></svg></button>
+    <button data-do="reload" data-tip="reload"><svg viewBox="0 0 16 16"><path d="M12.9 9.2A5 5 0 1 1 12 5.1M12.6 2.6v2.9H9.7"/></svg></button>
+    <button id="collapse" data-tip="collapse"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.2 3v10"/></svg></button>
+  </div>
+  <nav id="list" data-tip="mailboxes"></nav>
+  <button id="add" class="quiet" data-tip="add"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg><span data-t="add"></span></button>
+  <p id="note" role="status"></p>
+  <button id="edit" class="quiet" data-tip="settings"><svg viewBox="0 0 16 16"><path d="M2.5 5h5M11.5 5h2M2.5 11h2M8.5 11h5"/><circle cx="9.5" cy="5" r="1.8"/><circle cx="6.5" cy="11" r="1.8"/></svg><span data-t="settings"></span></button>
+</aside>
+<main>
+  <p id="site" hidden><span id="siteLabel"></span> <strong id="siteHost"></strong></p>
+  <section id="panel"></section>
+  <form id="form" hidden novalidate>
+    <h1 id="formTitle"></h1>
+    <div class="line" role="radiogroup" aria-labelledby="kindLabel">
+      <span class="label" id="kindLabel" data-t="kind"></span>
+      <div class="segments">
+        <label><input type="radio" name="type" value="work"><span data-t="work"></span></label>
+        <label><input type="radio" name="type" value="outlook"><span data-t="outlook"></span></label>
+        <label><input type="radio" name="type" value="gmail"><span>Gmail</span></label>
+        <label><input type="radio" name="type" value="custom"><span data-t="custom"></span></label>
+      </div>
+    </div>
+    <label class="line" id="urlField"><span class="label" data-t="url"></span><input name="url" placeholder="https://" spellcheck="false" autocomplete="off"></label>
+    <label class="line"><span class="label" data-t="name"></span><input name="name" maxlength="40" autocomplete="off"></label>
+    <label class="line"><span class="label" data-t="group"></span><input name="group" maxlength="20" autocomplete="off" list="groups"></label>
+    <datalist id="groups"></datalist>
+    <div class="line" role="radiogroup" aria-labelledby="colorLabel"><span class="label" id="colorLabel" data-t="color"></span><div id="colors"></div></div>
+    <label class="line" id="badgeField"><span class="label" data-t="badge"></span><span class="hinted"><input name="badge" maxlength="16" autocomplete="off"><small data-t="badgeHint"></small></span></label>
+    <div class="line" id="order"><span class="label" data-t="order"></span><div class="pair">
+      <button type="button" id="up" data-tip="up"><svg viewBox="0 0 16 16"><path d="M4 9.8 8 5.8l4 4"/></svg></button>
+      <button type="button" id="down" data-tip="down"><svg viewBox="0 0 16 16"><path d="M4 6.2l4 4 4-4"/></svg></button></div></div>
+    <label class="line check"><span class="label"></span><span><input type="checkbox" name="browser"><span data-t="chrome"></span><small data-t="chromeHint"></small></span></label>
+    <p id="error" role="alert"></p>
+    <footer>
+      <button type="button" id="remove"></button>
+      <button type="button" id="cancel" data-t="cancel"></button>
+      <button type="submit" class="primary" id="save"></button>
+    </footer>
+  </form>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

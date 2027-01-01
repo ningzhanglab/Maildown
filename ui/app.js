@@ -1,0 +1,271 @@
+const $ = (id) => document.getElementById(id)
+const COLORS = ['#5b7f9c', '#b0665c', '#6b8f71', '#b08d4f', '#85719b', '#7c8288']
+const TEXT = {
+  zh: {
+    add: '添加邮箱', back: '后退', reload: '刷新', settings: '邮箱设置', collapse: '收起侧边栏', expand: '展开侧边栏', mailboxes: '邮箱',
+    kind: '类型', work: '工作 Outlook', outlook: '个人 Outlook', custom: '其他', url: '网址', name: '名称', group: '分类', color: '标记色', order: '顺序', badge: '角标', badgeHint: '收起侧边栏时显示在图标右下角，最多两个字。留空时，图标相同的邮箱会自动标记。',
+    chrome: '改用 Chrome 打开', chromeHint: '软件里登录不了时再勾选，会打开单独的窗口。',
+    save: '保存', addShort: '添加', cancel: '取消', up: '上移', down: '下移', remove: '删除', removeSure: '确认删除',
+    removeHint: '将移除这个邮箱，并清除本机的登录状态。邮件不受影响。',
+    welcome: '添加你的邮箱', welcomeText: '每个邮箱打开的都是官方网页，各自独立登录。Maildown 不读取也不保存密码。',
+    chromeText: '这个邮箱在单独的 Chrome 窗口里打开。窗口已经打开时，按 Command + Tab 切换过去。', openWindow: '打开窗口',
+    failed: '页面没有打开', failedText: '请检查网络，然后重新载入。', retry: '重新载入',
+    rejected: 'Google 不允许在这里登录。请在邮箱设置里改用 Chrome 打开。',
+    needName: '请填写名称。', needUrl: '请填写完整网址，以 https:// 开头。', badUrl: '网址要以 https:// 开头，并且不能包含密码。',
+    noBrowser: '没有找到 Chrome、Edge 或 Brave，请先安装其中一个。', browserFailed: '浏览器没有启动，请重试。', viewFailed: '页面无法创建，请重新打开软件。',
+    downloaded: '已存到“下载”：', downloadFailed: '下载没有完成，请重试：', offline: '没有连上，请检查网络。',
+    site: '当前网站', renameName: '双击重命名', renameGroup: '重命名分类',
+    preset: { work: ['工作 Outlook', '工作'], outlook: ['个人 Outlook', '个人'], gmail: ['个人 Gmail', '个人'], custom: ['', '个人'] }, groups: {},
+  },
+  en: {
+    add: 'Add mailbox', back: 'Back', reload: 'Reload', settings: 'Mailbox settings', collapse: 'Collapse sidebar', expand: 'Expand sidebar', mailboxes: 'Mailboxes',
+    kind: 'Type', work: 'Work Outlook', outlook: 'Personal Outlook', custom: 'Other', url: 'Address', name: 'Name', group: 'Group', color: 'Marker', order: 'Order', badge: 'Badge', badgeHint: 'Shown on the icon when the sidebar is collapsed, up to 2 characters. Leave empty to mark only mailboxes with the same icon.',
+    chrome: 'Open in Chrome instead', chromeHint: 'Use this if you can’t sign in here. Opens a separate window.',
+    save: 'Save', addShort: 'Add', cancel: 'Cancel', up: 'Move up', down: 'Move down', remove: 'Delete', removeSure: 'Confirm delete',
+    removeHint: 'This removes the mailbox and signs it out on this Mac. Your mail is not affected.',
+    welcome: 'Add your mailboxes', welcomeText: 'Each mailbox opens its official website with its own sign-in. Maildown never reads or stores your password.',
+    chromeText: 'This mailbox opens in its own Chrome window. If it’s already open, press Command + Tab to switch to it.', openWindow: 'Open window',
+    failed: 'The page didn’t open', failedText: 'Check your connection, then reload.', retry: 'Reload',
+    rejected: 'Google doesn’t allow signing in here. In mailbox settings, choose Open in Chrome instead.',
+    needName: 'Enter a name.', needUrl: 'Enter a full address starting with https://.', badUrl: 'The address must start with https:// and can’t contain a password.',
+    noBrowser: 'Chrome, Edge or Brave wasn’t found. Install one of them first.', browserFailed: 'The browser didn’t start. Try again.', viewFailed: 'The page couldn’t be created. Reopen Maildown.',
+    downloaded: 'Saved to Downloads: ', downloadFailed: 'Download didn’t finish. Try again: ', offline: 'Couldn’t connect. Check your network.',
+    site: 'Current site', renameName: 'Double-click to rename', renameGroup: 'Rename group',
+    preset: { work: ['Work Outlook', 'Work'], outlook: ['Personal Outlook', 'Personal'], gmail: ['Personal Gmail', 'Personal'], custom: ['', 'Personal'] },
+    groups: { 工作: 'Work', 个人: 'Personal', 学校: 'School', 其他: 'Other' },
+  },
+}
+let lang = ''
+const t = (key) => TEXT[lang || 'zh'][key] ?? key
+const groupName = (g) => t('groups')[g] ?? g
+function translate() {
+  document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en'
+  document.querySelectorAll('[data-t]').forEach((n) => { n.textContent = t(n.dataset.t) })
+  document.querySelectorAll('[data-tip]').forEach((n) => tip(n, n.dataset.tip))
+  formText()
+}
+function tip(node, key) { node.ariaLabel = t(key); if (node.tagName === 'BUTTON') node.title = t(key) }
+const form = $('form')
+let state = { items: [], selected: null }
+let editing = null // 正在编辑的邮箱 id
+let touched = false
+let noteTimer
+let enterTimer
+let noteText = ''
+let noticeShown = false
+let pressed = false // 鼠标在列表上按下还没松开；这时重画会丢掉这次点击
+let renaming = false // 正在侧边栏里改名，先不重画列表
+
+const send = (name, arg = null) => window.ipc.postMessage(JSON.stringify({ do: name, arg }))
+const current = () => state.items.find((m) => m.id === state.selected)
+function el(tag, props = {}, ...kids) {
+  const node = Object.assign(document.createElement(tag), props)
+  node.append(...kids)
+  return node
+}
+function say(text) {
+  clearTimeout(noteTimer)
+  noteText = text
+  noteTimer = setTimeout(() => { noteText = ''; showNote() }, 8000)
+}
+// 侧边栏展开时提示在左下角；收起时移到窗口底部，并请主程序让出位置。
+function showNote() {
+  const text = current()?.rejected ? t('rejected') : noteText
+  $('note').textContent = text
+  const needed = Boolean(text && state.collapsed)
+  if (needed !== noticeShown) { noticeShown = needed; send('notice', needed) }
+}
+
+// 主程序每次状态变化都会调用。
+window.update = (next) => {
+  // 主程序收起了表单（已保存，或用快捷键切换了邮箱），这里跟着收起。
+  if (state.covered && !next.covered) form.hidden = true
+  state = next
+  if (next.lang !== lang) { lang = next.lang; translate() }
+  if (next.error && !form.hidden) $('error').textContent = t(next.error)
+  else if (next.error) say(t(next.error))
+  if (next.note) say(t(next.note[0]) + next.note[1])
+  render()
+}
+
+function render() {
+  document.body.classList.toggle('narrow', Boolean(state.collapsed))
+  if (!renaming && !pressed) renderList()
+  tip($('collapse'), state.collapsed ? 'expand' : 'collapse')
+  const item = current()
+  document.querySelectorAll('[data-do]').forEach((b) => { b.hidden = item?.mode !== 'inside' })
+  $('edit').hidden = !item
+  $('add').hidden = !state.items.length // 首页已有同样的按钮
+  $('panel').hidden = !form.hidden
+  $('site').hidden = !item?.site || state.covered
+  $('siteLabel').textContent = t('site')
+  $('siteHost').textContent = item?.site ?? ''
+  showNote()
+  panel(item)
+}
+function renderList() {
+  const focused = document.activeElement?.dataset?.id
+  const groups = [...new Set(state.items.map((m) => m.group))]
+  $('list').replaceChildren(...groups.flatMap((g) => [heading(g), ...state.items.filter((m) => m.group === g).map(row)]))
+  if (focused) document.querySelector(`[data-id="${focused}"]`)?.focus()
+}
+function heading(g) {
+  const b = el('button', { textContent: groupName(g), title: t('renameGroup') })
+  b.onclick = () => rename(b, groupName(g), 20, (to) => send('renameGroup', { from: g, to }))
+  return el('h2', {}, b)
+}
+// 按看到的字截取，一个表情算一个字。
+const short = (text) => [...new Intl.Segmenter().segment(text.trim())].slice(0, 2).map((s) => s.segment).join('')
+// 自己填的角标优先；否则图标相同的邮箱用名称里第一个不同的字区分。
+function initial(m) {
+  if (m.badge) return m.badge
+  const same = state.items.filter((x) => x.type === m.type && (m.type !== 'custom' || x.url === m.url))
+  if (same.length < 2) return ''
+  const names = same.map((x) => [...x.name])
+  let i = 0
+  while (names.every((n) => i < n.length && n[i] === names[0][i])) i++
+  return ([...m.name][i] ?? [...m.name][0]).trim().toUpperCase() || String(same.indexOf(m) + 1)
+}
+function row(m) {
+  const mark = el('span', { className: 'mark' }, el('i'))
+  // 网站自己的图标；取不到时只显示色点。
+  if (m.icon != null) mark.prepend(el('img', { src: `/icon/${m.id}?${m.icon}`, alt: '', draggable: false, onerror: (e) => e.target.replaceWith(el('i')) }))
+  // 展开时有名称，不需要再标记。
+  const letter = state.collapsed ? initial(m) : ''
+  if (m.icon != null && !letter) mark.lastChild.remove()
+  if (letter) { mark.lastChild.textContent = letter; mark.classList.add('lettered') }
+  const title = state.collapsed ? m.name : `${m.name}\n${t('renameName')}`
+  const b = el('button', { className: m.loading ? 'box loading' : 'box', title, ariaLabel: m.name }, mark, el('span', { className: 'name', textContent: m.name }))
+  b.style.setProperty('--c', m.color)
+  b.dataset.id = m.id
+  b.setAttribute('aria-current', String(m.id === state.selected))
+  b.onclick = (e) => {
+    if (e.detail === 2 && !state.collapsed) return rename(b, m.name, 40, (name) => send('rename', { id: m.id, name }))
+    if (e.detail > 1) return
+    form.hidden = true
+    send('select', m.id)
+    clearTimeout(enterTimer)
+    enterTimer = setTimeout(() => send('enter'), 500)
+  }
+  return b
+}
+// 就地改名：回车或点别处保存，Esc 取消。
+function rename(node, value, max, save) {
+  if (renaming) return
+  renaming = true
+  clearTimeout(enterTimer)
+  send('focus')
+  const box = el('input', { className: 'rename', value, maxLength: max, ariaLabel: t('name') })
+  let over = false
+  const finish = (keep) => {
+    if (over) return
+    over = true
+    renaming = false
+    const next = box.value.trim()
+    if (keep && next && next !== value) save(next)
+    renderList()
+  }
+  box.onkeydown = (e) => {
+    e.stopPropagation()
+    if (e.isComposing || e.keyCode === 229) return
+    if (e.key === 'Enter') finish(true)
+    if (e.key === 'Escape') finish(false)
+  }
+  box.onblur = () => finish(true)
+  node.replaceWith(box)
+  box.focus()
+  box.select()
+}
+function panel(item) {
+  const icon = item?.icon != null ? [el('img', { src: `/icon/${item.id}?${item.icon}`, alt: '', draggable: false, onerror: (e) => e.target.remove() })]
+    : item ? [] : [el('img', { className: 'app', src: '/app-icon.svg', alt: '', draggable: false })]
+  const show = (title, text, label, fn) => $('panel').replaceChildren(...icon, el('h1', { textContent: title }), el('p', { textContent: text }), el('button', { className: 'primary', textContent: label, onclick: fn }))
+  if (!item) show(t('welcome'), t('welcomeText'), t('add'), () => openForm())
+  else if (item.mode === 'browser') show(item.name, t('chromeText'), t('openWindow'), () => send('browser'))
+  else if (item.failed) show(t('failed'), t('failedText'), t('retry'), () => send('reload'))
+  else $('panel').replaceChildren()
+}
+
+// ---------- 添加和设置 ----------
+COLORS.forEach((c, i) => {
+  const input = el('input', { type: 'radio', name: 'color', value: c, ariaLabel: `${i + 1}` })
+  input.style.setProperty('--c', c)
+  $('colors').append(el('label', {}, input))
+})
+const input = (name) => form.elements.namedItem(name)
+function syncType() {
+  const type = input('type').value
+  $('urlField').hidden = type !== 'custom'
+  if (!editing && !touched) [input('name').value, input('group').value] = t('preset')[type]
+}
+function formText() {
+  $('formTitle').textContent = t(editing ? 'settings' : 'add')
+  $('save').textContent = t(editing ? 'save' : 'addShort')
+  $('remove').textContent = t($('remove').className === 'sure' ? 'removeSure' : 'remove')
+}
+window.openForm = (item) => {
+  editing = item?.id ?? null
+  touched = false
+  form.reset()
+  $('error').textContent = ''
+  $('remove').className = ''
+  formText()
+  $('remove').hidden = !item
+  $('order').hidden = !item
+  $('badgeField').hidden = !item
+  input('type').value = item?.type ?? 'work'
+  input('color').value = item?.color ?? COLORS[state.items.length % COLORS.length]
+  if (item) {
+    input('name').value = item.name
+    input('group').value = groupName(item.group)
+    input('badge').value = item.badge
+    input('url').value = item.type === 'custom' ? item.url : ''
+    input('browser').checked = item.mode === 'browser'
+  }
+  const groups = [...new Set(['工作', '个人', ...state.items.map((m) => m.group)])]
+  $('groups').replaceChildren(...groups.map((g) => el('option', { value: groupName(g) })))
+  syncType()
+  form.hidden = false
+  $('panel').hidden = true
+  send('cover', true)
+}
+function closeForm() { form.hidden = true; send('cover', false) }
+
+form.addEventListener('change', (e) => { if (e.target.name === 'type') syncType() })
+input('name').addEventListener('input', () => { touched = true })
+input('group').addEventListener('input', () => { touched = true })
+input('badge').addEventListener('change', (e) => { e.target.value = short(e.target.value) })
+form.addEventListener('submit', (e) => {
+  e.preventDefault()
+  $('error').textContent = ''
+  const v = (n) => input(n).value
+  const data = { type: v('type'), url: v('url'), name: v('name'), group: v('group'), color: v('color'), badge: short(v('badge')), mode: input('browser').checked ? 'browser' : 'inside' }
+  send(editing ? 'update' : 'add', editing ? { id: editing, ...data } : data)
+})
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !form.hidden && !e.isComposing) closeForm() })
+$('list').addEventListener('mousedown', () => { pressed = true })
+window.addEventListener('mouseup', () => setTimeout(() => { if (pressed) { pressed = false; render() } }))
+$('collapse').onclick = () => send('collapse')
+$('cancel').onclick = closeForm
+$('add').onclick = () => openForm()
+$('edit').onclick = () => openForm(current())
+$('up').onclick = () => send('move', { id: editing, by: -1 })
+$('down').onclick = () => send('move', { id: editing, by: 1 })
+$('remove').onclick = () => {
+  if ($('remove').className !== 'sure') {
+    $('remove').className = 'sure'
+    formText()
+    $('error').textContent = t('removeHint')
+    return
+  }
+  form.hidden = true
+  send('remove', editing)
+}
+document.querySelectorAll('[data-do]').forEach((b) => { b.onclick = () => send(b.dataset.do) })
+
+// 左侧空白处可以拖动窗口，双击放大。
+$('side').addEventListener('mousedown', (e) => {
+  if (e.button !== 0 || e.target.closest('button')) return
+  send(e.detail === 2 ? 'zoom' : 'drag')
+})
+send('ready')

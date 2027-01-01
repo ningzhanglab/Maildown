@@ -17,3 +17,8 @@ Thumbs.db
 
 # Customize for the actual project language/toolchain.
 # Do not blindly ignore reproducible source files or required data.
+
+# Build output
+/target/
+/dist/
+__pycache__/
