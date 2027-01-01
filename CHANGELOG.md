@@ -17,7 +17,7 @@ Only a maintainer decides when to make a release; until then, entries stay under
 ## [2.12.0] - 2027-01-01
 
 ### Added
-- Maildown Chromium, a trial version that shows mail pages with Chromium instead of the engine of macOS. It is a separate app with its own sign-ins. Closing its window quits it after about a minute, unless a draft or download is open ([#9](https://github.com/ningzhanglab/Maildown/pull/9)).
+- A trial version that shows mail pages with Chromium instead of the engine of macOS, as a second download. It has its own sign-ins and takes the place of the regular app. Closing its window quits it after about a minute, unless a draft or download is open ([#9](https://github.com/ningzhanglab/Maildown/pull/9)).
 - School and company sign-in sites have a button that opens the mailbox in a separate browser window when you can't sign in ([#9](https://github.com/ningzhanglab/Maildown/pull/9)).
 
 ### Changed

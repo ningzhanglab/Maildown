@@ -12,7 +12,7 @@ Use Outlook at two universities? Give each account a name and click the school�
 
 You’ll need **a Mac with Apple silicon running macOS 14 or later**. To check, open the Apple menu in the top-left corner and choose **About This Mac**.
 
-1. Open [GitHub Releases](https://github.com/ningzhanglab/Maildown/releases). If a release is available, expand **Assets** under the latest version and download the Maildown app for Mac. **Maildown Chromium** is a separate trial version that uses Chromium; choose the other one if you’re not sure.
+1. Open [GitHub Releases](https://github.com/ningzhanglab/Maildown/releases). If a release is available, expand **Assets** under the latest version and download the Maildown app for Mac. The file with **Chromium** in its name is a trial version that shows mail pages with Chromium; choose the other one if you’re not sure. Both install as **Maildown**, so one replaces the other.
 2. Open **Downloads** in Finder. Double-click the ZIP to extract it or the DMG to open it. Look for **Maildown.app**. Finder may show it as **Maildown**.
 3. Drag **Maildown** into **Applications**, then double-click it there. When you see **Add mailbox**, you’re ready to sign in.
 

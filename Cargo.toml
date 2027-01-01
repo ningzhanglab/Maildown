@@ -6,7 +6,7 @@ publish = false
 license = "MIT"
 
 [features]
-# 用 Chromium 显示邮箱网页，做成单独的“Maildown Chromium”。只支持 Mac。
+# 用 Chromium 显示邮箱网页，做成单独的试验版。只支持 Mac。
 chromium = ["dep:cef", "dep:objc2-core-foundation"]
 
 [[bin]]

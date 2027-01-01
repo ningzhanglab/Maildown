@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare the memory of both versions with the same sample page: python3 tests/memory.py
 
-Needs debug builds of dist/Maildown.app and dist/Maildown Chromium.app, and sudo for `footprint`.
+Needs debug builds of dist/Maildown.app and dist/Chromium/Maildown.app, and sudo for `footprint`.
 The page is made up, so the figures only compare the two engines; real mail sites differ.
 """
 import http.server
@@ -47,17 +47,17 @@ def footprint(name):
     total, parts = 0, []
     for row in rows:
         pid, command = row.split(None, 1)
-        if f"/{name}.app/" in command or (name == "Maildown" and "com.apple.WebKit." in command):
+        if f"/{name}/Maildown.app/" in command or (name == "dist" and "com.apple.WebKit." in command):
             text = subprocess.run(["sudo", "footprint", pid], capture_output=True, text=True).stdout
             found = re.search(r"Footprint: ([\d.]+) ([KMG])B", text)
             if found:
                 size = float(found[1]) * {"K": 1 / 1024, "M": 1, "G": 1024}[found[2]]
                 total += size
-                parts.append(f"{command.split('/')[-1].replace('com.apple.WebKit.', '').replace('Maildown Chromium ', '')} {size:.0f}")
+                parts.append(f"{command.split('/')[-1].replace('com.apple.WebKit.', '').replace('Maildown Helper', 'Helper')} {size:.0f}")
     return f"{total:.0f} MB ({', '.join(parts)})"
 
 
-for name, folder in (("Maildown", "MailShelf"), ("Maildown Chromium", "Maildown CEF")):
+for name, folder in (("dist", "MailShelf"), ("dist/Chromium", "Maildown CEF")):
     home = Path(tempfile.mkdtemp()).resolve()
     data = home / "Library/Application Support" / folder
     data.mkdir(parents=True)
@@ -65,7 +65,7 @@ for name, folder in (("Maildown", "MailShelf"), ("Maildown Chromium", "Maildown 
                   url=f"http://127.0.0.1:{server.server_port}/mail{n}") for n in (1, 2)]
     (data / "mailboxes.json").write_text(json.dumps(dict(items=items, selected=items[0]["id"], pendingDelete=[], lang="en")))
     ready.clear()
-    app = subprocess.Popen([ROOT / f"dist/{name}.app/Contents/MacOS/{name}"], env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), **({"MAILDOWN_MINUTE": "6"} if name == "Maildown" else {})},
+    app = subprocess.Popen([ROOT / f"{name}/Maildown.app/Contents/MacOS/Maildown"], env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), **({"MAILDOWN_MINUTE": "6"} if name == "dist" else {})},
                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
 
     def do(action, arg=None):
@@ -92,5 +92,5 @@ for name, folder in (("Maildown", "MailShelf"), ("Maildown Chromium", "Maildown 
     report("window closed")
     app.kill()
     app.wait()
-    subprocess.run(["pkill", "-9", "-f", f"/{name}.app/"], check=False)
+    subprocess.run(["pkill", "-9", "-f", f"/{name}/Maildown.app/"], check=False)
     time.sleep(15)

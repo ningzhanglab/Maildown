@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build "Maildown Chromium", the trial version that shows mail pages with Chromium: scripts/build-chromium.sh [debug]
+# Build the trial version, which shows mail pages with Chromium, into dist/Chromium/Maildown.app: scripts/build-chromium.sh [debug]
 # On a Mac with Apple silicon. Needs Rust, the Xcode Command Line Tools, CMake and Ninja.
 # Chromium itself (about 140 MB) is downloaded once into target/cef by the cef crate.
 set -euo pipefail
@@ -13,8 +13,8 @@ out=target/aarch64-apple-darwin/$kind
 framework=$(find "$CEF_PATH" -maxdepth 6 -type d -name "Chromium Embedded Framework.framework" -path "*Release*" | head -1)
 [[ -n "$framework" ]] || framework=$(find "$CEF_PATH" -maxdepth 6 -type d -name "Chromium Embedded Framework.framework" | head -1)
 
-name="Maildown Chromium"
-app="dist/$name.app"
+name="Maildown"
+app="dist/Chromium/$name.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Frameworks"
 cp "$out/maildown" "$app/Contents/MacOS/$name"
@@ -26,6 +26,8 @@ set_key "$plist" CFBundleName "$name"
 set_key "$plist" CFBundleDisplayName "$name"
 set_key "$plist" CFBundleExecutable "$name"
 set_key "$plist" CFBundleIdentifier local.maildown.cef
+# Both versions have the same name. This tells them apart in About Maildown and in Finder.
+set_key "$plist" CFBundleShortVersionString "$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$plist") (Chromium)"
 # Chromium asks for these when a page looks for nearby security keys.
 set_key "$plist" NSBluetoothAlwaysUsageDescription "Used to sign in with a security key or a passkey on a nearby device."
 

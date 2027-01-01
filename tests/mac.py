@@ -22,13 +22,12 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-# MAILDOWN_ENGINE=chromium tests "Maildown Chromium" instead.
+# MAILDOWN_ENGINE=chromium tests the trial version instead.
 CHROMIUM = os.environ.get("MAILDOWN_ENGINE") == "chromium"
-NAME = "Maildown Chromium" if CHROMIUM else "Maildown"
-APP = ROOT / f"dist/{NAME}.app/Contents/MacOS/{NAME}"
+APP = ROOT / ("dist/Chromium" if CHROMIUM else "dist") / "Maildown.app/Contents/MacOS/Maildown"
 # The interface has a web process of its own in WebKit, which is not counted for Chromium.
 UI = 0 if CHROMIUM else 1
-PROCESS = "Maildown Chromium Helper .Renderer." if CHROMIUM else "com.apple.WebKit.WebContent"
+PROCESS = "Maildown Helper .Renderer." if CHROMIUM else "com.apple.WebKit.WebContent"
 SHOTS = ROOT / "dist/screenshots"
 HOME = Path(tempfile.mkdtemp())
 DATA = HOME / "Library/Application Support" / ("Maildown CEF" if CHROMIUM else "MailShelf")

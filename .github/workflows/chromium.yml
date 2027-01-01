@@ -1,4 +1,4 @@
-# Builds and tests "Maildown Chromium", the trial version that shows mail pages with Chromium.
+# Builds and tests the trial version of Maildown, which shows mail pages with Chromium.
 # It runs when its own files change, and before a release.
 name: Maildown Chromium
 on:
@@ -48,10 +48,10 @@ jobs:
       - name: Build the app
         run: |
           scripts/build-chromium.sh
-          du -sh "dist/Maildown Chromium.app"
-          codesign --verify --strict --deep "dist/Maildown Chromium.app"
-          cd dist && ditto -c -k --keepParent "Maildown Chromium.app" Maildown-Chromium.zip && ls -l Maildown-Chromium.zip
-          echo "::notice title=Size::$(du -sh 'Maildown Chromium.app' | cut -f1) app, $(du -h Maildown-Chromium.zip | cut -f1) zip"
+          du -sh dist/Chromium/Maildown.app
+          codesign --verify --strict --deep dist/Chromium/Maildown.app
+          cd dist/Chromium && ditto -c -k --keepParent Maildown.app ../Maildown-Chromium.zip && cd .. && ls -l Maildown-Chromium.zip
+          echo "::notice title=Size::$(du -sh Chromium/Maildown.app | cut -f1) app, $(du -h Maildown-Chromium.zip | cut -f1) zip"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
