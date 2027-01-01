@@ -24,6 +24,8 @@ HOME = Path(tempfile.mkdtemp())
 DATA = HOME / "maildown-data"
 DATA.mkdir()
 GIF = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+# As if you had typed in the page's first editor.
+WROTE = "<script>document.querySelector('textarea,[contenteditable]').dispatchEvent(new InputEvent('input', { bubbles: true }))</script>"
 PAGES = {
     "/popups": """<title>Popups</title><body style="margin:0">
         <div style="position:fixed;inset:0 0 66% 0" onclick="open('/compose', '', 'width=500,height=400')">compose</div>
@@ -32,11 +34,15 @@ PAGES = {
     "/compose": """<title>Compose</title><body style="margin:0">
         <a target="_blank" href="https://example.com/from-popup" style="position:fixed;inset:0">link</a>""",
     "/signed-in": "<title>Done</title><script>setTimeout(() => window.close(), 600)</script>",
-    "/draft": "<title>Draft</title><textarea>An unfinished message</textarea>",
+    "/draft": "<title>Draft</title><textarea>An unfinished message</textarea>" + WROTE,
     "/search": """<title>Search</title><input type="text" aria-label="Search mail" value="budget">
         <input type="search" value="budget"><textarea style="display:none"></textarea>""",
     "/empty-message": '<title>New</title><div contenteditable style="width:500px;height:300px"></div>',
-    "/minimized": '<title>Minimized</title><div style="display:none"><div contenteditable="true">Dear all</div></div>',
+    "/minimized": '<title>Minimized</title><div style="display:none"><div contenteditable="true">Dear all</div></div>' + WROTE,
+    # What a mail site may keep around by itself, and a saved draft that happens to be open.
+    "/untouched": """<title>Untouched</title><div style="display:none"><textarea>template</textarea><div contenteditable>signature</div>
+        <input name="subjectbox" value="old"></div>""",
+    "/saved-draft": "<title>Saved</title><div contenteditable style='width:500px;height:300px'>A saved draft</div>",
     "/framed": """<title>Framed</title><body style="margin:0">
         <iframe src="http://localhost:PORT/editor" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe>""",
     "/editor": '<body style="margin:0"><textarea style="position:fixed;inset:0;width:100%;height:100%"></textarea>',
@@ -382,11 +388,11 @@ def run(*items, **env):
 
 
 # Unfinished work. All but the first are marked as rarely used, so they sleep as soon as nothing stops them.
-names = ["a", "search", "empty-message", "minimized", "framed"]
-home, searched, empty, minimized, framed = (dict(mailbox(n, "工作", f"/{n}"), rare=n != "a") for n in names)
+names = ["a", "search", "empty-message", "minimized", "framed", "untouched", "saved-draft"]
+home, searched, empty, minimized, framed, untouched, saved_draft = (dict(mailbox(n, "工作", f"/{n}"), rare=n != "a") for n in names)
 unused = dict(mailbox("unused", "工作", "/framed"), rare=True)
-app = run(home, searched, empty, minimized, framed, unused)
-for m in (searched, empty, minimized, unused):
+app = run(home, searched, empty, minimized, framed, unused, untouched)
+for m in (searched, empty, minimized, unused, untouched):
     do(app, "select", m["id"], 2)
 do(app, "select", framed["id"], 2)
 click(600, 400)
@@ -395,7 +401,8 @@ do(app, "select", home["id"], 22)
 check("words left in a search box do not keep a mailbox awake", slept(searched) == 1)
 check("an open message without text keeps it awake", slept(empty) == 0)
 check("a minimized message keeps it awake", slept(minimized) == 0)
-check("an editor inside another site's frame keeps it awake", slept(framed) == 0 and f'ASKED {framed["id"]} "unsure"' in output)
+check("an editor inside another site's frame keeps it awake", slept(framed) == 0 and any(line.startswith(f'ASKED {framed["id"]} "unsure:') for line in output))
+check("text the site keeps by itself does not", slept(untouched) == 1)
 check("a frame nobody used does not", slept(unused) == 1)
 stop(app)
 
@@ -507,10 +514,18 @@ def run_zh(*items):
     return start()
 
 
-app = run(home, searched)
-do(app, "select", searched["id"], 2)
+app = run(home, searched, untouched, saved_draft)
+for m in (searched, untouched, saved_draft):
+    do(app, "select", m["id"], 2)
 do(app, "quit", wait=0)
-check("with nothing unfinished, it quits at once", quits(app))
+check("searches, untouched text and saved drafts do not hold up quitting", quits(app), output[-2:])
+
+app = run(saved_draft)
+click(400, 200)
+enter("more")
+do(app, "quit", wait=0)
+check("a saved draft you changed does", not quits(app, 3), output[-2:])
+stop(app)
 
 drafted = mailbox("Drafted", "工作", "/draft")
 app = run_zh(home, drafted)
@@ -528,7 +543,7 @@ app = run_zh(drafted)
 do(app, "hide")
 do(app, "quit", wait=2)
 click(685, 431)
-check("it also asks when the window was closed", "QUIT 1" in output[-3:] and quits(app), output[-3:])
+check("it also asks when the window was closed", any(line.startswith("QUIT 1") for line in output[-3:]) and quits(app), output[-3:])
 
 writing = mailbox("Writing", "工作", "/write")
 app = run(writing)
@@ -539,7 +554,7 @@ stop(app)
 
 app = run(mailbox("Frozen", "工作", "/frozen"))
 do(app, "quit", wait=0)
-check("a page that does not answer counts as unfinished", not quits(app, 5) and output[-1] == "QUIT 1", output[-2:])
+check("a page that does not answer counts as unfinished", not quits(app, 5) and output[-1].startswith("QUIT 1"), output[-2:])
 app.kill()
 app.wait()
 

@@ -1,8 +1,15 @@
-// 记下点进去过的内嵌页面。别的网站的内嵌页面读不到内容，但要在里面写字，必须先点进去。
+// 记下你动过的地方：点进去或写过字的输入框，以及点进去过的内嵌页面。只记是哪个，不记内容。
 (() => {
   if (window.__maildownTouched) return
   const touched = new WeakSet()
   Object.defineProperty(window, '__maildownTouched', { value: touched })
+  const note = (e) => {
+    if (document.designMode === 'on' && document.body) touched.add(document.body)
+    const box = e.target?.closest?.('[contenteditable]:not([contenteditable="false" i]),textarea,input')
+    if (box) touched.add(box)
+  }
+  for (const name of ['focusin', 'input', 'change', 'drop']) window.addEventListener(name, note, true)
+  // 别的网站的内嵌页面读不到内容，但要在里面写字，必须先点进去。
   window.addEventListener('blur', () => setTimeout(() => {
     const frame = document.activeElement
     if (frame?.tagName === 'IFRAME') touched.add(frame)

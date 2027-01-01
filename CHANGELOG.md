@@ -22,6 +22,7 @@ Only a maintainer decides when to make a release; until then, entries stay under
 - At most two mailboxes normally stay awake, and forgotten sign-in and failed pages are released too ([#3](https://github.com/ningzhanglab/Maildown/pull/3)).
 
 ### Fixed
+- Only text you wrote or a message you opened holds up sleeping or quitting; text a mail site keeps by itself and saved drafts no longer do ([#7](https://github.com/ningzhanglab/Maildown/pull/7)).
 - Closing the window now also ends the sidebar's own web process on a Mac ([#6](https://github.com/ningzhanglab/Maildown/pull/6)).
 - Open messages without text and editors inside other sites' frames now keep a mailbox awake; words in a search box no longer do ([#3](https://github.com/ningzhanglab/Maildown/pull/3)).
 - A settings file that cannot be read is never overwritten, and a backup is kept ([#3](https://github.com/ningzhanglab/Maildown/pull/3)).

@@ -27,11 +27,13 @@ HOME = Path(tempfile.mkdtemp())
 DATA = HOME / "Library/Application Support/MailShelf"
 DATA.mkdir(parents=True)
 SHOTS.mkdir(parents=True, exist_ok=True)
+WROTE = "<script>document.querySelector('textarea').dispatchEvent(new InputEvent('input', { bubbles: true }))</script>"
 PAGES = {
-    "/draft": "<title>Draft</title><textarea style='width:500px;height:200px'>An unfinished message</textarea>",
+    "/draft": "<title>Draft</title><textarea style='width:500px;height:200px'>An unfinished message</textarea>" + WROTE,
     "/new": "<title>New</title><div contenteditable style='width:500px;height:300px'></div>",
     "/search": "<title>Search</title><input aria-label='Search mail' value='budget'>",
     "/done": "<title>Done</title><script>setTimeout(() => window.close(), 1500)</script>",
+    "/untouched": "<title>Untouched</title><div style='display:none'><textarea>template</textarea></div><div contenteditable style='width:500px;height:300px'>A saved draft</div>",
     "/release": '{"tag_name": "v9999.1.0"}',
     "/bridge": "<title>Bridge</title><script>fetch('/bridge-' + typeof window.ipc)</script>",
 }
@@ -187,7 +189,7 @@ def links():
     check("a pop-up shows its domain in the title", "POPUP 127.0.0.1 — Draft" in output, output[-4:])
     shot("popup")
     do(app, "quit", wait=0)
-    check("a draft in its own window holds up quitting", until(lambda: output[-1] == "QUIT 1") and app.poll() is None, output[-3:])
+    check("a draft in its own window holds up quitting", until(lambda: output[-1].startswith("QUIT 1")) and app.poll() is None, output[-3:])
     stop(app)
     app = start(a)
     do(app, "page", "window.open('/done', '', 'width=500,height=400'); 1", 1)
@@ -246,16 +248,17 @@ def quitting():
     app = start(draft, a)
     do(app, "select", a["id"], 2)
     result = system_quit(app)
-    check("Quit in the Dock asks when there is a draft", until(lambda: output[-1] == "QUIT 1", 8) and app.poll() is None, (output[-3:], app.poll(), result.stderr))
+    check("Quit in the Dock asks when there is a draft", until(lambda: output[-1].startswith("QUIT 1"), 8) and app.poll() is None, (output[-3:], app.poll(), result.stderr))
     time.sleep(1)
     shot("quit")
     check("Go back opens the mailbox with the draft", press(app, "Go back") and until(lambda: config()["selected"] == draft["id"], 5), config()["selected"])
     do(app, "quit", wait=2)
     check("Quit anyway quits", press(app, "Quit anyway") is not False and quits(app), output[-3:])
     stop(app)
-    app = start(a)
+    app = start(a, untouched := mailbox("/untouched"))
+    do(app, "select", untouched["id"], 3)
     system_quit(app)
-    check("Quit in the Dock quits when nothing is unfinished", quits(app), output[-3:])
+    check("Quit in the Dock quits when nothing was touched", quits(app), output[-3:])
     stop(app)
 
 

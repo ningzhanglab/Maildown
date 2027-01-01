@@ -136,15 +136,16 @@ impl Status {
     /// 还什么都没显示出来。
     fn blank(&self) -> bool { self.loading && self.place.is_none() }
     /// 关掉网页前要问它的话；没有可丢的内容时不必问。
-    fn question(&self) -> Option<String> { if self.dead() || self.blank() { None } else { question(self.place) } }
+    fn question(&self, quitting: bool) -> Option<String> { if self.dead() || self.blank() { None } else { question(self.place, quitting) } }
 }
 
-fn question(place: Option<Place>) -> Option<String> {
+fn question(place: Option<Place>, quitting: bool) -> Option<String> {
+    let ask = format!("({UNFINISHED})({quitting})");
     match place {
-        Some(Place::Mail) | None => Some(UNFINISHED.to_owned()),
+        Some(Place::Mail) | None => Some(ask),
         // 登录页里填的账号不算没写完的内容。
         Some(Place::Login) => None,
-        Some(_) => Some(format!("document.querySelector('input[type=password]') ? 'safe' : {UNFINISHED}")),
+        Some(_) => Some(format!("document.querySelector('input[type=password]') ? 'safe' : {ask}")),
     }
 }
 
@@ -164,8 +165,8 @@ enum Msg {
     /// 定时检查哪些邮箱可以休眠。
     Tick,
     Sleep(Uuid),
-    /// 退出前，第几次询问、哪个邮箱、能否放心关掉。
-    Answer(u64, Uuid, bool),
+    /// 退出前，第几次询问、哪个邮箱、网页的回答。
+    Answer(u64, Uuid, String),
     /// 退出前的询问等太久了。
     QuitTimeout(u64),
     #[cfg(target_os = "macos")]
@@ -189,7 +190,7 @@ struct Quitting {
     /// 还没回答的网页，按所属邮箱记；空表示没有在问。
     waiting: Vec<Uuid>,
     /// 有没写完的内容、正在下载或问不清楚的邮箱。
-    found: Vec<Uuid>,
+    found: Vec<(Uuid, String)>,
     /// 正在等用户决定。
     asking: bool,
     /// 可以退出了。
@@ -604,7 +605,7 @@ impl App {
         for (&id, view) in self.views.iter().filter(|(id, _)| self.can_sleep(**id)) {
             let proxy = self.proxy.clone();
             let s = &self.status[&id];
-            let Some(script) = s.question() else { let _ = proxy.send_event(Msg::Sleep(id)); continue };
+            let Some(script) = s.question(false) else { let _ = proxy.send_event(Msg::Sleep(id)); continue };
             let _ = view.evaluate_script_with_callback(&script, move |answer| {
                 #[cfg(debug_assertions)]
                 println!("ASKED {id} {answer}");
@@ -618,17 +619,17 @@ impl App {
         if self.quitting.asking { self.come_forward(); return }
         if !self.quitting.waiting.is_empty() { return }
         let round = self.quitting.round + 1;
-        let found = self.status.iter().filter(|(_, s)| s.downloads > 0).map(|(id, _)| *id).collect();
+        let found = self.status.iter().filter(|(_, s)| s.downloads > 0).map(|(id, _)| (*id, "download".to_owned())).collect();
         self.quitting = Quitting { round, found, ..Default::default() };
         let ask = |id: Uuid, view: &WebView, script: &str| {
             let proxy = self.proxy.clone();
-            let _ = view.evaluate_script_with_callback(script, move |answer| { let _ = proxy.send_event(Msg::Answer(round, id, answer == "\"safe\"")); });
+            let _ = view.evaluate_script_with_callback(script, move |answer| { let _ = proxy.send_event(Msg::Answer(round, id, serde_json::from_str(&answer).unwrap_or_default())); });
         };
         let mut waiting = vec![];
         for (&id, view) in &self.views {
-            if let Some(script) = self.status.get(&id).and_then(Status::question) { waiting.push(id); ask(id, view, &script) }
+            if let Some(script) = self.status.get(&id).and_then(|s| s.question(true)) { waiting.push(id); ask(id, view, &script) }
         }
-        self.popups.each(|id, place, view| if let Some(script) = question(place) { waiting.push(id); ask(id, view, &script) });
+        self.popups.each(|id, place, view| if let Some(script) = question(place, true) { waiting.push(id); ask(id, view, &script) });
         self.quitting.waiting = waiting;
         if self.quitting.waiting.is_empty() { return self.decide() }
         let proxy = self.proxy.clone();
@@ -645,11 +646,11 @@ impl App {
     /// 都答完了：没有问题就退出，否则让用户决定。
     fn decide(&mut self) {
         #[cfg(debug_assertions)]
-        println!("QUIT {}", self.quitting.found.len());
+        println!("QUIT {} {:?}", self.quitting.found.len(), self.quitting.found.iter().map(|f| &f.1).collect::<Vec<_>>());
         if self.quitting.found.is_empty() { self.quitting.done = true; return }
         let found = std::mem::take(&mut self.quitting.found);
         // 与侧边栏顺序一致，也去掉重复的。
-        self.quitting.found = self.config.items.iter().map(|m| m.id).filter(|id| found.contains(id)).collect();
+        self.quitting.found = self.config.items.iter().filter_map(|m| found.iter().find(|(id, _)| *id == m.id).cloned()).collect();
         self.come_forward();
         self.quitting.asking = true;
         self.covered = true;
@@ -943,7 +944,7 @@ impl App {
             "enter" => self.enter_page(),
             "quit" => self.quit(),
             // 留下来，直接打开还没写完的那个邮箱。
-            "stay" => { let first = self.quitting.found.first().copied().or(self.config.selected); self.select(first)? }
+            "stay" => { let first = self.quitting.found.first().map(|(id, _)| *id).or(self.config.selected); self.select(first)? }
             "quitAnyway" => self.quitting.done = true,
             "cover" => { self.quitting.asking = false; self.covered = arg == true; self.layout(); if self.covered && let Some(ui) = &self.ui { let _ = ui.focus(); } }
             "collapse" => { self.config.collapsed = !self.config.collapsed; self.save(); self.layout() }
@@ -1064,18 +1065,18 @@ impl App {
             Msg::Popup(window, event) => { self.popups.handle(window, event); self.doze(); return }
             Msg::Tick => { self.tick(); return }
             Msg::Sleep(id) => { self.sleep(id); return }
-            Msg::Answer(round, id, safe) => {
+            Msg::Answer(round, id, answer) => {
                 if round != self.quitting.round { return }
                 let Some(at) = self.quitting.waiting.iter().position(|x| *x == id) else { return };
                 self.quitting.waiting.swap_remove(at);
-                if !safe { self.quitting.found.push(id) }
+                if answer != "safe" { self.quitting.found.push((id, answer)) }
                 if !self.quitting.waiting.is_empty() { return }
                 self.decide();
             }
             Msg::QuitTimeout(round) => {
                 if round != self.quitting.round || self.quitting.waiting.is_empty() { return }
                 let silent = std::mem::take(&mut self.quitting.waiting);
-                self.quitting.found.extend(silent);
+                self.quitting.found.extend(silent.into_iter().map(|id| (id, String::new())));
                 self.decide();
             }
             #[cfg(target_os = "macos")]
