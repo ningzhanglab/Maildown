@@ -9,7 +9,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU64, Ordering}},
     time::{Duration, Instant},
 };
 
@@ -34,6 +34,42 @@ type Answer = Box<dyn Fn(String)>;
 
 fn text(s: Option<&CefString>) -> String { s.map(|s| s.to_string()).unwrap_or_default() }
 fn owned(s: &CefStringUserfree) -> String { CefString::from(s).to_string() }
+
+// ---- 登录诊断 ----
+
+/// 试验版专用：登录出问题时，记下出错的请求和脚本错误，只存在本机，每次启动清空。
+/// 不记查询参数、邮箱地址和长串字符（可能是登录凭据），也不记邮箱网站本身的任何内容。
+static NOTES: OnceLock<Mutex<fs::File>> = OnceLock::new();
+
+fn note(line: &str) {
+    use std::io::Write;
+    let Some(Ok(mut file)) = NOTES.get().map(Mutex::lock) else { return };
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.as_secs());
+    let _ = writeln!(file, "{at} {line}");
+}
+
+fn safe(text: &str) -> String {
+    let words = text.split_whitespace().take(60).map(|word| {
+        if word.contains('@') { return "<address>".to_owned() }
+        let word = word.split(['?', '#']).next().unwrap_or_default();
+        word.split('/').map(|part| if part.chars().count() > 32 { "<long>" } else { part }).collect::<Vec<_>>().join("/")
+    });
+    words.collect::<Vec<_>>().join(" ")
+}
+
+// Chromium 在别的线程调用它，所以它不持有任何网页的数据。
+wrap_resource_request_handler! {
+    struct Watch;
+
+    impl ResourceRequestHandler {
+        fn on_resource_load_complete(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, response: Option<&mut Response>, status: UrlrequestStatus, _received_content_length: i64) {
+            let (Some(request), Some(response)) = (request, response) else { return };
+            let (code, error) = (response.status(), response.error().get_raw());
+            if status == UrlrequestStatus::SUCCESS && code < 400 && request.resource_type() != ResourceType::MAIN_FRAME && request.resource_type() != ResourceType::XHR { return }
+            note(&format!("{} {} -> {code} error {error}", owned(&request.method()), safe(&owned(&request.url()))));
+        }
+    }
+}
 
 // ---- 启动、消息循环和退出 ----
 
@@ -162,6 +198,7 @@ impl Chromium {
         prepare_application();
         let root = root(dir);
         let _ = fs::create_dir_all(&root);
+        if let Ok(file) = fs::File::create(dir.join("sign-in.log")) { let _ = NOTES.set(Mutex::new(file)); }
         let path = |p: PathBuf| CefString::from(p.to_string_lossy().as_ref());
         let settings = Settings {
             external_message_pump: 1,
@@ -388,8 +425,10 @@ wrap_display_handler! {
         }
 
         /// 脚本的结果由网页写到控制台，凭一次性的暗号认出来。
-        fn on_console_message(&self, _browser: Option<&mut Browser>, _level: LogSeverity, message: Option<&CefString>, _source: Option<&CefString>, _line: i32) -> i32 {
+        fn on_console_message(&self, _browser: Option<&mut Browser>, level: LogSeverity, message: Option<&CefString>, source: Option<&CefString>, _line: i32) -> i32 {
             let message = text(message);
+            let source = text(source);
+            if level.get_raw() >= LogSeverity::ERROR.get_raw() && !host(&source).is_empty() && place(&source, "") != Place::Mail { note(&format!("script {}: {}", safe(&source), safe(&message))) }
             let Some((key, answer)) = message.split_once(' ') else { return 0 };
             let found = self.page.0.answers.borrow_mut().remove(key);
             let Some(reply) = found else { return 0 };
@@ -410,6 +449,11 @@ wrap_request_handler! {
             if !inside { open_outside(&url); return 1 }
             if place(&url, "") == Place::Login { self.page.0.login_seen.set(Some(Instant::now())) }
             if frame.is_main() == 0 { return 0 }
+            // 学校和公司的登录页要能联系本机的验证软件，例如 Okta Verify。只放行登录途中经过的网站，只放行这一项。
+            if url.starts_with("https:") && place(&url, &self.page.0.home) != Place::Mail && self.page.signing_in() && let Some(context) = browser.host().and_then(|h| h.request_context()) {
+                let site = CefString::from(format!("https://{}/", host(&url)).as_str());
+                context.set_content_setting(Some(&site), Some(&site), ContentSettingTypes::LOOPBACK_NETWORK, ContentSettingValues::ALLOW);
+            }
             let id = browser.identifier();
             if let Some(popup) = self.page.0.popups.borrow_mut().get_mut(&id) {
                 // 弹窗里从邮箱跳去别的网站，交给默认浏览器；先开空白窗口再跳走的，也一样。
@@ -424,6 +468,11 @@ wrap_request_handler! {
             }
             self.page.0.failed.set(false);
             0
+        }
+
+        fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, _is_navigation: i32, _is_download: i32, request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut i32>) -> Option<ResourceRequestHandler> {
+            let mail = |url: &str| place(url, "") == Place::Mail;
+            (!mail(&owned(&request?.url())) && !mail(&text(request_initiator))).then(Watch::new)
         }
 
         fn on_render_process_terminated(&self, browser: Option<&mut Browser>, _status: TerminationStatus, _error_code: i32, _error_string: Option<&CefString>) {
@@ -468,7 +517,8 @@ wrap_permission_handler! {
             if let Some(callback) = callback { callback.cancel() }
             1
         }
-        fn on_show_permission_prompt(&self, _browser: Option<&mut Browser>, _prompt_id: u64, _requesting_origin: Option<&CefString>, _requested_permissions: u32, callback: Option<&mut PermissionPromptCallback>) -> i32 {
+        fn on_show_permission_prompt(&self, _browser: Option<&mut Browser>, _prompt_id: u64, requesting_origin: Option<&CefString>, requested_permissions: u32, callback: Option<&mut PermissionPromptCallback>) -> i32 {
+            note(&format!("refused {requested_permissions:#x} for {}", safe(&text(requesting_origin))));
             if let Some(callback) = callback { callback.cont(PermissionRequestResult::DENY) }
             1
         }
