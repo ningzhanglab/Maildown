@@ -34,7 +34,7 @@ rustup target add aarch64-apple-darwin
 scripts/build-mac.sh
 ```
 
-生成的软件在 `dist/Maildown.app`。**这个脚本还没有实际运行过。** 目前使用的版本都是在 Linux 上用 `scripts/cross-build.sh` 编译的，所需工具写在该脚本开头。
+生成的软件在 `dist/Maildown.app`。每个 PR 都会由 GitHub 在 Mac 上运行这个脚本，编译好的软件会随那次运行保留一段时间。也可以在 Linux 上用 `scripts/cross-build.sh` 编译，所需工具写在该脚本开头。
 
 软件没有经过苹果公证。从别的电脑拷贝过来时，第一次打开会被拦下，可在“系统设置 → 隐私与安全性”里允许。
 

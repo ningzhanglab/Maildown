@@ -34,7 +34,7 @@ rustup target add aarch64-apple-darwin
 scripts/build-mac.sh
 ```
 
-The app is written to `dist/Maildown.app`. **This script has not been run yet.** The builds used so far were made on Linux with `scripts/cross-build.sh`, whose header lists the tools it needs.
+The app is written to `dist/Maildown.app`. GitHub runs this script on a Mac for every pull request and keeps the result with that run for a limited time. `scripts/cross-build.sh` builds the same app on Linux; its header lists the tools it needs.
 
 The app is not notarized by Apple. If you copy it from another computer, macOS blocks the first launch; you can allow it in System Settings → Privacy & Security.
 
@@ -104,6 +104,8 @@ A mailbox stays awake while it has an open message, unfinished text, a pop-up wi
 | `mac/` | App metadata and icon (replace `icon.png`, then run `scripts/make-icon.py`) |
 | `scripts/` | Build scripts; `cross/` is only for building on Linux |
 | `tests/smoke.py` | End-to-end test against a fake mailbox, run on Linux |
+| `tests/mac.py` | The same kind of test for the parts that only exist on a Mac |
+| `.github/workflows/test.yml` | Runs all tests on a Mac and on Linux for every pull request |
 | `tests/ui.mjs` | Checks of the badge and ordering rules |
 
 Maildown uses the web engine built into macOS through [wry](https://github.com/tauri-apps/wry) and [tao](https://github.com/tauri-apps/tao), which keeps the app under 3 MB.

@@ -34,6 +34,15 @@ node tests/ui.mjs
 xvfb-run -a -s "-screen 0 1240x800x24" python3 tests/smoke.py
 ```
 
-It does not cover the Mac-only parts: menus, window controls, pop-up windows, downloads and real Outlook or Gmail sign-in. Check those by hand on a Mac and say so in the pull request.
+On a Mac:
+
+```sh
+cargo build --locked
+scripts/bundle.sh target/debug/maildown
+codesign --force --sign - dist/Maildown.app
+python3 tests/mac.py
+```
+
+GitHub runs both for every pull request. They use a fake mailbox, so they do not cover real Outlook or Gmail sign-in, nor menus, window controls and downloads. Check those by hand on a Mac and say so in the pull request.
 
 When you add interface text, add it to both `zh` and `en` in `ui/app.js`. Menu text is in `build_menu` in `src/main.rs`.
