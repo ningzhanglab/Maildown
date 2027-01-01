@@ -194,6 +194,9 @@ enum Msg {
     Sleep(Uuid),
     /// 重新打开正在看的邮箱，释放慢慢涨上去的内存。
     Refresh(Uuid),
+    /// 转交给浏览器后，看看邮箱有没有真的退回来。
+    #[cfg(feature = "chromium")]
+    Returned(Uuid),
     Reopen(Uuid),
     #[cfg(target_os = "macos")]
     Native(usize, mac::Notice),
@@ -845,6 +848,12 @@ impl App {
             if let Some(view) = self.views.get(&id) {
                 let _ = if view.can_go_back().unwrap_or(false) { view.go_back() } else { view.load_url(&home) };
             }
+            // Chromium 偶尔会停在别的网站，没有退回来。
+            #[cfg(feature = "chromium")]
+            {
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || { std::thread::sleep(BOUNCE); let _ = proxy.send_event(Msg::Returned(id)); });
+            }
             return false;
         }
         s.place = Some(now);
@@ -1137,6 +1146,14 @@ impl App {
                 println!("REFRESH {id}");
                 let proxy = self.proxy.clone();
                 std::thread::spawn(move || { std::thread::sleep(SETTLE); let _ = proxy.send_event(Msg::Reopen(id)); });
+                return
+            }
+            #[cfg(feature = "chromium")]
+            Msg::Returned(id) => {
+                let Some(home) = self.item(id).map(|m| m.url.clone()) else { return };
+                let (Some(view), Some(s)) = (self.views.get(&id), self.status.get(&id)) else { return };
+                let stuck = view.url().is_ok_and(|url| s.handed_off.as_ref().is_some_and(|(_, site)| *site == host(&url)));
+                if stuck && s.place == Some(Place::Mail) { let _ = view.load_url(&home); }
                 return
             }
             Msg::Reopen(id) => {

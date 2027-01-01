@@ -220,6 +220,12 @@ def links():
     do(app, "page", f"location.href = '{other}'", 3)
     check("leaving the mail site opens the default browser", output.count(f"OUTSIDE {other}") == 1, output[-4:])
     check("the mailbox goes back to its own page", ask(app, "page", "location.pathname") == "/bridge")
+    if CHROMIUM:  # It used to stay on the other site now and then.
+        back = []
+        for _ in range(5):
+            do(app, "page", f"location.href = '{other}'", 4)
+            back.append(ask(app, "page", "location.pathname"))
+        check("every time", back == ["/bridge"] * 5, back)
     do(app, "page", "(window.open('/draft', '', 'width=500,height=400'), 1)", 3)
     check("a pop-up shows its domain in the title", "POPUP 127.0.0.1 — Draft" in output, output[-4:])
     shot("popup")
