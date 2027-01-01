@@ -65,7 +65,7 @@ for name, folder in (("Maildown", "MailShelf"), ("Maildown CEF", "Maildown CEF")
                   url=f"http://127.0.0.1:{server.server_port}/mail{n}") for n in (1, 2)]
     (data / "mailboxes.json").write_text(json.dumps(dict(items=items, selected=items[0]["id"], pendingDelete=[], lang="en")))
     ready.clear()
-    app = subprocess.Popen([ROOT / f"dist/{name}.app/Contents/MacOS/{name}"], env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), "MAILDOWN_MINUTE": "6"},
+    app = subprocess.Popen([ROOT / f"dist/{name}.app/Contents/MacOS/{name}"], env={**os.environ, "HOME": str(home), "CFFIXED_USER_HOME": str(home), **({"MAILDOWN_MINUTE": "6"} if name == "Maildown" else {})},
                            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, text=True)
 
     def do(action, arg=None):
@@ -81,10 +81,14 @@ for name, folder in (("Maildown", "MailShelf"), ("Maildown CEF", "Maildown CEF")
     ready.clear()
     do("select", items[1]["id"])
     ready.wait(60)
-    time.sleep(40)
-    report("after switching to the second")
+    time.sleep(7)
+    report("just after switching to the second")
+    time.sleep(33)
+    report("40 seconds after switching")
+    time.sleep(50)
+    report("90 seconds after switching")
     do("hide")
-    time.sleep(30)
+    time.sleep(100)
     report("window closed")
     app.kill()
     app.wait()

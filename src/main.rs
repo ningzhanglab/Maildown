@@ -55,7 +55,8 @@ const HANDOFF_GAP: Duration = Duration::from_secs(30);
 /// 窗口关闭后的全部邮箱；登录被拒绝和没打开的页面。
 const SOON: Duration = Duration::from_secs(60);
 /// 刚切走的那一个稍等一下，点错了马上切回来时不必重新载入。
-const RECENT: Duration = Duration::from_secs(10);
+/// Chromium 每个网页占得少些，可以多等一会儿。
+const RECENT: Duration = Duration::from_secs(if cfg!(feature = "chromium") { 60 } else { 10 });
 /// 正在看的邮箱，窗口却一直被完全挡住、最小化或锁屏。
 const AWAY: Duration = Duration::from_secs(10 * 60);
 /// 登录途中的页面。留得久一些：你可能正去别的邮箱找验证码。
@@ -132,6 +133,9 @@ struct Status {
     crashed: Option<Instant>,
     /// 网页被系统关掉了，下次显示时重新载入。
     stale: bool,
+    /// 离开后已经让它交出过内存。只有 Chromium 版用到。
+    #[cfg_attr(not(feature = "chromium"), allow(dead_code))]
+    trimmed: bool,
     /// 从什么时候起没再显示。
     left: Option<Instant>,
     /// 网页打开的时间。
@@ -670,6 +674,8 @@ impl App {
         self.look();
         self.doze();
         self.freshen();
+        #[cfg(feature = "chromium")]
+        self.trim();
         if !self.config.pending_delete.is_empty() { self.purge() }
         if !self.hidden { self.check_updates(false) }
         // 窗口关着、邮箱都休眠了，界面也不必留着。界面要在网页下层，所以还有网页时不能重建。
@@ -729,6 +735,23 @@ impl App {
         Self::end(view);
     }
 
+    /// 让刚离开的邮箱先交出用不到的内存，再等它休眠。
+    #[cfg(feature = "chromium")]
+    fn trim(&mut self) {
+        let waited = |s: &Status| s.left.is_some_and(|t| t.elapsed() >= Self::scaled(EVERY));
+        for (id, view) in self.views.iter().filter(|(id, _)| self.config.selected != Some(**id)) {
+            let Some(s) = self.status.get_mut(id) else { continue };
+            if !s.trimmed && !s.loading && waited(s) { view.trim(); s.trimmed = true }
+        }
+    }
+
+    /// 窗口关了一阵，邮箱也都休眠了。Chromium 本身还占着不少内存，又不能单独关掉，所以整个退出。
+    /// 有草稿、下载或弹窗的邮箱不会休眠，也就不会退出；设置页开着时也不退，免得填到一半的内容没了。
+    #[cfg(feature = "chromium")]
+    fn finished(&self) -> bool {
+        self.hidden && !self.covered && self.views.is_empty() && self.away.is_some_and(|t| t.elapsed() >= Self::scaled(SOON))
+    }
+
     /// 窗口关闭后留在后台，正在看的邮箱也可以休眠。
     fn hide(&mut self) {
         self.hidden = true;
@@ -781,7 +804,7 @@ impl App {
     fn show(&mut self, id: Option<Uuid>) -> Result<(), String> {
         let item = id.and_then(|id| self.item(id)).cloned();
         let next = item.as_ref().map(|m| m.id);
-        if let Some(s) = self.config.selected.filter(|old| Some(*old) != next).and_then(|old| self.status.get_mut(&old)) { s.left = Some(Instant::now()); s.asked.set(None) }
+        if let Some(s) = self.config.selected.filter(|old| Some(*old) != next).and_then(|old| self.status.get_mut(&old)) { s.left = Some(Instant::now()); s.asked.set(None); s.trimmed = false }
         self.config.selected = next;
         self.covered = false;
         self.save();
@@ -1319,7 +1342,11 @@ fn main() {
                 let error = app.select(first).err();
                 app.push(error, None);
             }
-            Event::UserEvent(msg) => app.handle(msg),
+            Event::UserEvent(msg) => {
+                app.handle(msg);
+                #[cfg(feature = "chromium")]
+                if app.finished() { *flow = ControlFlow::Exit }
+            }
             #[cfg(target_os = "macos")]
             Event::Reopen { .. } => {
                 let error = app.reveal();

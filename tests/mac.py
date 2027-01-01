@@ -156,6 +156,12 @@ def describe():
     return found.stdout.split("\n")[:-1]
 
 
+def kinds():
+    """What Chromium started each web page process for."""
+    rows = subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True).stdout.splitlines()
+    return [[part for part in row.split(" --") if part.startswith(("extension", "renderer-client-id", "instant", "top-chrome", "pdf", "origin"))] for row in rows if "--type=renderer" in row]
+
+
 def quits(app, wait=8):
     return until(lambda: app.poll() is not None, wait)
 
@@ -241,7 +247,7 @@ def sleeping():
         do(app, "select", m["id"], 3)
     check("mailboxes you switch away from go to sleep", until(lambda: slept(a) == 1), output[-4:])
     check("drafts keep mailboxes awake", slept(draft) == slept(new) == 0, output[-4:])
-    check("sleeping ends the web process", until(lambda: pages() == before + 3 + UI, 20), (before, pages(), describe()))
+    check("sleeping ends the web process", until(lambda: pages() == before + 3 + UI, 20), (before, pages(), describe(), kinds()))
     visits = len(hits["/a"])
     do(app, "select", a["id"], 3)
     check("it wakes up signed in", len(hits["/a"]) == visits + 1 and hits["/a"][-1] == "who=a", hits["/a"][-2:])
@@ -265,6 +271,21 @@ def sleeping():
     running = describe()
     visits = len(hits["/a"])
     do(app, "hide", wait=0)
+    if CHROMIUM:
+        # Chromium itself cannot be released, so the app quits.
+        check("with the window closed, the app quits", quits(app, 30) and app.poll() == 0, (app.poll(), output[-4:]))
+        check("no web process is left", until(lambda: pages() == 0, 20), describe())
+        stop(app)
+        seen = len(hits["/a"])
+        app = start(a, MAILDOWN_MINUTE="3")
+        check("it opens signed in the next time", len(hits["/a"]) == seen + 1 and hits["/a"][-1] == "who=a", hits["/a"][-2:])
+        do(app, "select", a["id"], 1)
+        stop(app)
+        app = start(draft, MAILDOWN_MINUTE="3")
+        do(app, "hide", wait=0)
+        check("but not while a draft is open", not quits(app, 15), output[-4:])
+        stop(app)
+        return
     check("with the window closed, everything is released", until(lambda: "UI CLOSED" in output, 30) and until(lambda: pages() == before, 60), dict(before=before, left=left, running=running, now=describe(), closed="UI CLOSED" in output))
     do(app, "reveal", wait=4)
     check("everything is back when the window opens", len(hits["/a"]) == visits + 1 and ask(app, "ui", "document.querySelectorAll('#list .box').length") == 1)
@@ -273,6 +294,8 @@ def sleeping():
 
 
 def updates():
+    if CHROMIUM:
+        return  # The trial version does not look for updates.
     app = start(mailbox("/a"), MAILDOWN_RELEASES=BASE + "/release", MAILDOWN_MINUTE="3")
     check("a new version is found", until(lambda: config()["latest"] == "9999.1.0"), config())
     time.sleep(1)

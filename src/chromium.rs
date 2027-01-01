@@ -134,7 +134,9 @@ wrap_app! {
         fn on_before_command_line_processing(&self, process_type: Option<&CefString>, command_line: Option<&mut CommandLine>) {
             let Some(line) = command_line.filter(|_| text(process_type).is_empty()) else { return };
             // 邮箱用不到的后台功能。不关闭任何安全功能。
-            for name in ["disable-background-networking", "disable-component-update", "disable-default-apps", "disable-sync", "no-first-run", "disable-breakpad"] {
+            for name in ["disable-background-networking", "disable-component-update", "disable-default-apps", "disable-sync", "no-first-run", "disable-breakpad",
+                // 省内存：不留着看过的页面，也不为每个邮箱开一个后台扩展的进程。
+                "disable-back-forward-cache", "disable-component-extensions-with-background-pages"] {
                 line.append_switch(Some(&name.into()));
             }
             // CEF 自己也列了一批要关的功能，少了它们辅助进程起不来：接在后面，不能覆盖。
@@ -144,6 +146,8 @@ wrap_app! {
             let ours = "SpareRendererForSitePerProcess,Translate,MediaRouter,OptimizationHints,GlobalMediaControls";
             let all = if theirs.is_empty() { ours.to_string() } else { format!("{theirs},{ours}") };
             line.append_switch_with_value(Some(&off), Some(&all.as_str().into()));
+            // 测试里的弹窗没有真的点击，不能被当成广告拦下。
+            if cfg!(debug_assertions) { line.append_switch(Some(&"disable-popup-blocking".into())) }
             // 不用系统钥匙串，免得每次更新都要输密码：软件没有开发者签名，系统每次都把它当成新软件。
             // 代价是登录数据只受账户文件权限保护，不再另外加密，与用 WebKit 的版本相同。
             line.append_switch(Some(&"use-mock-keychain".into()));
@@ -595,6 +599,11 @@ impl Page {
         let script = format!("{{ let answer = null; try {{ answer = ({script}\n) }} catch {{}} console.log('{key} ' + JSON.stringify(answer ?? null)) }}");
         self.0.0.answers.borrow_mut().insert(key, Box::new(reply));
         self.evaluate_script(&script)
+    }
+
+    /// 让网页清掉已经没用的数据。
+    pub fn trim(&self) {
+        if let Some(host) = self.with(|b| b.host()) { host.execute_dev_tools_method(0, Some(&"HeapProfiler.collectGarbage".into()), None); }
     }
 
     /// 立即清掉登录状态；文件在退出后删除。
