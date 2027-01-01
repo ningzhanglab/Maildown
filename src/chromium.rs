@@ -79,6 +79,10 @@ thread_local! {
     /// Chromium 准备好之前要开的网页。
     static WAITING: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(vec![]) };
     static READY: Cell<bool> = const { Cell::new(false) };
+    /// 还没完全关掉的网页，包括弹窗。
+    static BROWSERS: RefCell<HashMap<i32, Browser>> = RefCell::default();
+    /// 从什么时候开始退出。
+    static QUITTING: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 /// 还没完全关掉的网页数。
 static OPEN: AtomicUsize = AtomicUsize::new(0);
@@ -156,6 +160,42 @@ wrap_app! {
     }
 }
 
+extern "C" fn take_off(view: *mut c_void) {
+    if let Some(view) = unsafe { Retained::from_raw(view.cast::<AnyObject>()) } { let _: () = unsafe { msg_send![&*view, removeFromSuperview] }; }
+}
+
+/// 退出时先收起软件，趁事件循环还在运转把网页关好，再真正退出。等到退出阶段才关，网页关不掉，只会转圈。
+fn prepare_quit(app: &AnyObject) {
+    const NOW: usize = 1;
+    const LATER: usize = 2;
+    extern "C-unwind" fn should_quit(_: *mut AnyObject, _: Sel, app: *mut AnyObject) -> usize {
+        if OPEN.load(Ordering::SeqCst) == 0 { return NOW }
+        if QUITTING.get().is_none() {
+            QUITTING.set(Some(Instant::now()));
+            let _: () = unsafe { msg_send![app, hide: std::ptr::null::<AnyObject>()] };
+            let all: Vec<Browser> = BROWSERS.with(|all| all.borrow().values().cloned().collect());
+            for browser in all { if let Some(host) = browser.host() { host.close_browser(1) } }
+            wait(app.cast());
+        }
+        LATER
+    }
+    extern "C" fn wait(app: *mut c_void) {
+        let late = QUITTING.get().is_none_or(|t| t.elapsed() > Duration::from_secs(3));
+        if OPEN.load(Ordering::SeqCst) > 0 && !late {
+            unsafe { dispatch_after_f(dispatch_time(0, 20_000_000), &raw const _dispatch_main_q, app, wait) }
+            return;
+        }
+        let _: () = unsafe { msg_send![app.cast::<AnyObject>(), replyToApplicationShouldTerminate: true] };
+    }
+    unsafe {
+        let delegate: Option<Retained<AnyObject>> = msg_send![app, delegate];
+        let Some(delegate) = delegate else { return };
+        let class = std::ptr::from_ref::<AnyClass>(delegate.class()).cast_mut();
+        let answer: extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize = should_quit;
+        ffi::class_addMethod(class, sel!(applicationShouldTerminate:), std::mem::transmute::<_, Imp>(answer), c"Q@:@".as_ptr());
+    }
+}
+
 /// Chromium 要求应用能说出自己是否正在处理系统事件。tao 的应用类没有，这里补上。
 fn prepare_application() {
     thread_local! {
@@ -192,6 +232,7 @@ fn prepare_application() {
             }
             ffi::class_addProtocol(class, protocol.cast::<AnyProtocol>());
         }
+        prepare_quit(&app);
     }
 }
 
@@ -224,9 +265,9 @@ impl Chromium {
     /// 等网页关完、登录状态存好，再退出。
     pub fn stop(self) {
         let begun = Instant::now();
-        let end = begun + Duration::from_secs(2);
+        let end = begun + Duration::from_millis(500);
         while OPEN.load(Ordering::SeqCst) > 0 && Instant::now() < end { step() }
-        for _ in 0..10 { step() }
+        for _ in 0..5 { step() }
         #[cfg(debug_assertions)]
         println!("PAGES CLOSED {} ms, {} left", begun.elapsed().as_millis(), OPEN.load(Ordering::SeqCst));
         shutdown();
@@ -372,6 +413,7 @@ wrap_life_span_handler! {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return };
             OPEN.fetch_add(1, Ordering::SeqCst);
+            BROWSERS.with(|all| all.borrow_mut().insert(browser.identifier(), browser.clone()));
             let page = &self.page.0;
             if browser.is_popup() != 0 {
                 page.popups.borrow_mut().insert(browser.identifier(), Popup { browser: browser.clone(), place: None, site: String::new(), title: String::new(), fresh: !page.from_sign_in.take() });
@@ -379,7 +421,7 @@ wrap_life_span_handler! {
                 *page.browser.borrow_mut() = Some(browser.clone());
                 self.page.settle();
             }
-            if page.closing.get() && let Some(host) = browser.host() { host.close_browser(1) }
+            if (page.closing.get() || QUITTING.get().is_some()) && let Some(host) = browser.host() { host.close_browser(1) }
         }
 
         fn do_close(&self, browser: Option<&mut Browser>) -> i32 {
@@ -389,7 +431,8 @@ wrap_life_span_handler! {
             if let Some(view) = view_of(browser) {
                 unsafe {
                     let _: () = msg_send![view, setHidden: true];
-                    let _: () = msg_send![view, performSelector: sel!(removeFromSuperview), withObject: std::ptr::null::<AnyObject>(), afterDelay: 0.0_f64];
+                    // 现在还在 Chromium 的回调里，稍后再取下。
+                    if let Some(view) = Retained::retain(view) { dispatch_after_f(dispatch_time(0, 0), &raw const _dispatch_main_q, Retained::into_raw(view).cast(), take_off) }
                 }
             }
             1
@@ -398,6 +441,7 @@ wrap_life_span_handler! {
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return };
             OPEN.fetch_sub(1, Ordering::SeqCst);
+            BROWSERS.with(|all| all.borrow_mut().remove(&browser.identifier()));
             let popup = self.page.0.popups.borrow_mut().remove(&browser.identifier());
             if popup.is_some() { self.page.send(Msg::Look) } else { self.page.0.browser.borrow_mut().take(); }
         }
@@ -565,7 +609,7 @@ impl Page {
         }));
         let (page, cache) = (shared.clone(), profile(dir, id));
         when_ready(move || {
-            if page.0.closing.get() { return }
+            if page.0.closing.get() || QUITTING.get().is_some() { return }
             let settings = RequestContextSettings { cache_path: cache.to_string_lossy().as_ref().into(), persist_session_cookies: 1, ..Default::default() };
             let mut context = request_context_create_context(Some(&settings), None);
             let (x, y, w, h) = page.0.frame.get();

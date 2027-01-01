@@ -186,12 +186,14 @@ def sign_ins():
     check("the list is drawn", ask(app, "ui", "document.querySelectorAll('#list .box').length") == 2)
     shot("sidebar")
     system_quit(app)
+    asked = time.time()
     check("it quits when asked to", quits(app), output[-3:])
+    asked = time.time() - asked
     if CHROMIUM:
         time.sleep(.5)
         took = [int(line.split()[1]) for line in output if line.startswith("STOPPED")]
-        print(f"::notice title=Quitting::{[line for line in output if line.startswith(('PAGES', 'STOPPED'))]}", flush=True)
-        check("quitting is quick", took and took[-1] < 1000, output[-3:])
+        print(f"::notice title=Quitting::{[line for line in output if line.startswith(('PAGES', 'STOPPED'))]} {asked:.1f} s in all", flush=True)
+        check("quitting is quick", took and took[-1] < 800, output[-3:])
     stop(app)
     app = start()
     do(app, "select", a["id"], 2)
