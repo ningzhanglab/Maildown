@@ -131,6 +131,14 @@ def start(**env):
     app = subprocess.Popen([ROOT / "target/debug/maildown"], env={**os.environ, "HOME": str(HOME), **env},
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=LOG.open("a"), text=True)
     threading.Thread(target=lambda: output.extend(line.strip() for line in app.stdout), daemon=True).start()
+    # It answers once it is running. Slow machines take a while the first time.
+    app.stdin.write('{"do": "windows"}\n')
+    app.stdin.flush()
+    end = time.time() + 60
+    while "JS 1" not in output and time.time() < end:
+        time.sleep(.1)
+    if "JS 1" in output:
+        output.remove("JS 1")
     time.sleep(4)
     return app
 
