@@ -39,6 +39,12 @@ jobs:
         run: |
           set -o pipefail
           python3 tests/mac.py 2> >(tee err.txt >&2) || { echo "::error title=stderr::$(grep -v 'network_service_instance_impl\|gpu_process_host' err.txt | head -c 3000 | tr '\n' ' ')"; exit 1; }
+      - name: Memory comparison
+        run: |
+          export MACOSX_DEPLOYMENT_TARGET=14.0
+          cargo build --locked --target aarch64-apple-darwin
+          scripts/bundle.sh target/aarch64-apple-darwin/debug/maildown && codesign --force --sign - dist/Maildown.app
+          python3 tests/memory.py
       - name: Build the app
         run: |
           scripts/build-cef.sh
