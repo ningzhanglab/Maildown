@@ -227,7 +227,7 @@ function rename(node, value, max, save) {
 }
 function panel(item) {
   const icon = item?.icon != null ? [el('img', { src: `/icon/${item.id}?${item.icon}`, alt: '', draggable: false, onerror: (e) => e.target.remove() })]
-    : item ? [] : [el('img', { className: 'app', src: '/app-icon.svg', alt: '', draggable: false })]
+    : item ? [] : [el('img', { className: 'app', src: '/app-icon.png', alt: '', draggable: false })]
   const show = (title, text, label, fn) => $('panel').replaceChildren(...icon, el('h1', { textContent: title }), el('p', { textContent: text }), el('button', { className: 'primary', textContent: label, onclick: fn }))
   if (!item) show(t('welcome'), t('welcomeText'), t('add'), () => openForm())
   else if (item.mode === 'browser') show(item.name, t('chromeText'), t('openWindow'), () => send('browser'))

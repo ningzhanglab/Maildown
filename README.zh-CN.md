@@ -1,4 +1,4 @@
-<img src="mac/icon.svg" width="96" alt="">
+<img src="mac/icon-small.png" width="96" alt="">
 
 # Maildown
 

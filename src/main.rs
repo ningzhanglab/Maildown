@@ -397,16 +397,16 @@ impl App {
                         None => Response::builder().status(404).body(Vec::new().into()).unwrap(),
                     };
                 }
-                let (kind, body) = match request.uri().path() {
-                    "/" => ("text/html", include_str!("../ui/index.html")),
-                    "/app.js" => ("text/javascript", include_str!("../ui/app.js")),
-                    "/style.css" => ("text/css", include_str!("../ui/style.css")),
-                    "/app-icon.svg" => ("image/svg+xml", include_str!("../mac/icon.svg")),
+                let (kind, body): (_, &[u8]) = match request.uri().path() {
+                    "/" => ("text/html", include_bytes!("../ui/index.html")),
+                    "/app.js" => ("text/javascript", include_bytes!("../ui/app.js")),
+                    "/style.css" => ("text/css", include_bytes!("../ui/style.css")),
+                    "/app-icon.png" => ("image/png", include_bytes!("../mac/icon-small.png")),
                     _ => return Response::builder().status(404).body(Vec::new().into()).unwrap(),
                 };
-                Response::builder().header("Content-Type", format!("{kind}; charset=utf-8"))
+                Response::builder().header("Content-Type", if kind.starts_with("text/") { format!("{kind}; charset=utf-8") } else { kind.to_owned() })
                     .header("Content-Security-Policy", "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'")
-                    .body(body.as_bytes().to_vec().into()).unwrap()
+                    .body(body.to_vec().into()).unwrap()
             })
             .with_url("shelf://localhost/")
             .with_navigation_handler(|url| url.starts_with("shelf://localhost/"))

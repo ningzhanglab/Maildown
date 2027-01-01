@@ -1,4 +1,4 @@
-<img src="mac/icon.svg" width="96" alt="">
+<img src="mac/icon-small.png" width="96" alt="">
 
 # Maildown
 
@@ -99,12 +99,12 @@ A mailbox stays awake while it has an open message, unfinished text, a pop-up wi
 | `src/page/` | Scripts that check a page for unfinished work |
 | `src/sites.rs` | Rules for which sites stay in the app |
 | `ui/` | The sidebar and forms (HTML, CSS, JavaScript), built into the app |
-| `mac/` | App metadata and icon (edit `icon.svg`, then run `scripts/make-icon.py`) |
+| `mac/` | App metadata and icon (replace `icon.png`, then run `scripts/make-icon.py`) |
 | `scripts/` | Build scripts; `cross/` is only for building on Linux |
 | `tests/smoke.py` | End-to-end test against a fake mailbox, run on Linux |
 | `tests/ui.mjs` | Checks of the badge and ordering rules |
 
-Maildown uses the web engine built into macOS through [wry](https://github.com/tauri-apps/wry) and [tao](https://github.com/tauri-apps/tao), which keeps the app at about 1 MB.
+Maildown uses the web engine built into macOS through [wry](https://github.com/tauri-apps/wry) and [tao](https://github.com/tauri-apps/tao), which keeps the app under 3 MB.
 
 The app was first called MailShelf. Its settings folder (`~/Library/Application Support/MailShelf`) and bundle identifier keep that name on purpose, because changing them would lose existing mailboxes and sign-ins.
 
