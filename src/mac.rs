@@ -2,7 +2,7 @@
 //!
 //! 做法是给 wry 的代理类补上对应方法。系统在设置代理时就会记下它支持哪些方法，
 //! 所以必须在创建界面之后、创建任何邮箱网页之前调用 `install`。
-use std::cell::OnceCell;
+use std::{cell::OnceCell, ffi::{c_char, c_int, c_void}};
 
 use objc2::{
     ffi, msg_send,
@@ -10,6 +10,7 @@ use objc2::{
     runtime::{AnyClass, AnyObject, Imp, Sel},
     sel,
 };
+use tao::{platform::macos::WindowExtMacOS, window::Window};
 use wry::{WebView, WebViewExtMacOS};
 
 #[derive(Clone)]
@@ -49,4 +50,46 @@ pub fn install(ui: &WebView, send: impl Fn(usize, Notice) + 'static) {
         add(navigation, sel!(webView:didFailProvisionalNavigation:withError:), std::mem::transmute::<_, Imp>(fail), c"v@:@@@");
         add(window, sel!(webViewDidClose:), std::mem::transmute::<_, Imp>(close), c"v@:@");
     }
+}
+
+/// 不保留后退用的旧页面，登录时经过的网站就不会一直占着内存。后退仍可用，只是会重新载入。
+///
+/// 这个开关不在苹果的公开接口里，所以先确认系统支持，不支持就跳过。
+pub fn forget_pages(view: &WebView) {
+    let view = view.webview();
+    unsafe {
+        let configuration: Retained<AnyObject> = msg_send![&*view, configuration];
+        let preferences: Retained<AnyObject> = msg_send![&*configuration, preferences];
+        let set = sel!(_setUsesPageCache:);
+        if responds(&preferences, set) { let _: () = msg_send![&*preferences, _setUsesPageCache: false]; }
+    }
+}
+
+/// 立即结束网页，不等系统慢慢回收。同样不是公开接口，不支持就跳过。
+pub fn close(view: &WebView) {
+    let view = view.webview();
+    unsafe { if responds(&view, sel!(_close)) { let _: () = msg_send![&*view, _close]; } }
+}
+
+fn responds(object: &AnyObject, selector: Sel) -> bool {
+    unsafe { msg_send![object, respondsToSelector: selector] }
+}
+
+/// 窗口至少露出一部分。最小化、被完全挡住、锁屏时为否。
+pub fn visible(window: &Window) -> bool {
+    let window = window.ns_window().cast::<AnyObject>();
+    // NSWindowOcclusionStateVisible
+    let state: usize = unsafe { msg_send![window, occlusionState] };
+    state & (1 << 1) != 0
+}
+
+unsafe extern "C" {
+    fn sysctlbyname(name: *const c_char, old: *mut c_void, old_len: *mut usize, new: *mut c_void, new_len: usize) -> c_int;
+}
+
+/// 系统自己判断的内存压力：1 正常，2 偏紧，4 严重。
+pub fn memory_pressed() -> bool {
+    let (mut level, mut size) = (0 as c_int, size_of::<c_int>());
+    let read = unsafe { sysctlbyname(c"kern.memorystatus_vm_pressure_level".as_ptr(), (&raw mut level).cast(), &mut size, std::ptr::null_mut(), 0) };
+    read == 0 && level >= 2
 }

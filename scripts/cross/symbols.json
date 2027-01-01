@@ -66,6 +66,7 @@
   "_close",
   "_closedir",
   "_dirfd",
+  "_sysctlbyname",
   "_dispatch_async_f",
   "_dispatch_release",
   "_dispatch_semaphore_create",

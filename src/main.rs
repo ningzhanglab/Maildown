@@ -12,6 +12,7 @@ use std::{
     path::PathBuf,
     process::Command,
     rc::Rc,
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
     time::{Duration, Instant},
 };
 
@@ -38,8 +39,13 @@ const BAR: f64 = 32.0;
 const LOGIN_GRACE: Duration = Duration::from_secs(10);
 /// 同一邮箱连续转交给浏览器的最短间隔，避免反复跳转时开出一堆标签页。
 const HANDOFF_GAP: Duration = Duration::from_secs(10);
-/// 这么久没看过的邮箱会休眠，释放内存。
-const IDLE: Duration = Duration::from_secs(10 * 60);
+// 休眠规则。除了正在看的，最多再留一个最近看过的邮箱。
+/// 更早看过的邮箱；窗口关闭后则是全部邮箱。
+const SOON: Duration = Duration::from_secs(60);
+/// 最近看过的那一个，方便来回切换。
+const RECENT: Duration = Duration::from_secs(5 * 60);
+/// 正在看的邮箱，窗口却一直被完全挡住、最小化或锁屏。
+const AWAY: Duration = Duration::from_secs(10 * 60);
 /// 网页里有没写完的内容时不休眠。
 const UNFINISHED: &str = "(()=>{const busy=d=>[...d.querySelectorAll('[contenteditable=\"\"],[contenteditable=true],textarea,input[type=text],input:not([type])')].some(e=>(e.value??e.innerText??'').trim())||[...d.querySelectorAll('iframe')].some(f=>{try{return f.contentDocument&&busy(f.contentDocument)}catch{return false}});return busy(document)})()";
 const CRASH_GAP: Duration = Duration::from_secs(30);
@@ -136,6 +142,13 @@ struct App {
     popups: Popups,
     /// 窗口已关闭，只在后台运行。
     hidden: bool,
+    /// 从什么时候起看不见窗口。
+    away: Option<Instant>,
+    /// 正在看的邮箱已休眠，要尽快发现窗口重新可见。
+    watch: Arc<AtomicBool>,
+    /// 测试时假装窗口被挡住。
+    #[cfg(not(target_os = "macos"))]
+    occluded: bool,
     /// 图标版本，变化时界面会重新取图。
     icons: HashMap<Uuid, u64>,
     #[cfg(target_os = "macos")]
@@ -338,6 +351,43 @@ impl App {
         });
     }
 
+    fn open_ui(&mut self) -> wry::Result<()> {
+        let proxy = self.proxy.clone();
+        let dark = self.window.theme() == Theme::Dark;
+        let icon_dir = self.dir.join("icons");
+        let ui = WebViewBuilder::new()
+            .with_custom_protocol("shelf".into(), move |_, request| {
+                if let Some(id) = request.uri().path().strip_prefix("/icon/").and_then(|id| Uuid::parse_str(id).ok()) {
+                    let data = fs::read(icon_dir.join(id.to_string())).unwrap_or_default();
+                    return match image_type(&data) {
+                        Some(kind) => Response::builder().header("Content-Type", kind).body(data.into()).unwrap(),
+                        None => Response::builder().status(404).body(Vec::new().into()).unwrap(),
+                    };
+                }
+                let (kind, body) = match request.uri().path() {
+                    "/" => ("text/html", include_str!("../ui/index.html")),
+                    "/app.js" => ("text/javascript", include_str!("../ui/app.js")),
+                    "/style.css" => ("text/css", include_str!("../ui/style.css")),
+                    "/app-icon.svg" => ("image/svg+xml", include_str!("../mac/icon.svg")),
+                    _ => return Response::builder().status(404).body(Vec::new().into()).unwrap(),
+                };
+                Response::builder().header("Content-Type", format!("{kind}; charset=utf-8"))
+                    .header("Content-Security-Policy", "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'")
+                    .body(body.as_bytes().to_vec().into()).unwrap()
+            })
+            .with_url("shelf://localhost/")
+            .with_navigation_handler(|url| url.starts_with("shelf://localhost/"))
+            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
+            .with_ipc_handler(move |request| { let _ = proxy.send_event(Msg::Ui(request.into_body())); })
+            .with_background_color(if dark { (31, 32, 34, 255) } else { (252, 252, 252, 255) })
+            .with_accept_first_mouse(true)
+            .with_devtools(false)
+            .with_bounds(self.bounds(0.0, 0.0, 0.0));
+        self.ui = Some(self.attach(ui)?);
+        self.notice = false;
+        Ok(())
+    }
+
     fn open_view(&mut self, item: &Mailbox) -> wry::Result<()> {
         let id = item.id;
         let (page, begin, done) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
@@ -393,6 +443,7 @@ impl App {
         {
             use webkit2gtk::WebViewExt;
             use wry::WebViewExtUnix;
+            if let Some(settings) = WebViewExt::settings(&view.webview()) { webkit2gtk::SettingsExt::set_enable_page_cache(&settings, false) }
             let failed = self.proxy.clone();
             // 302：取消或转为下载，不算失败。
             view.webview().connect_load_failed(move |_, _, _, error| {
@@ -400,6 +451,8 @@ impl App {
                 true
             });
         }
+        #[cfg(target_os = "macos")]
+        mac::forget_pages(&view);
         self.views.insert(id, view);
         self.start_loading(id);
         Ok(())
@@ -407,44 +460,100 @@ impl App {
 
     fn close_view(&mut self, id: Uuid) { self.popups.close_all(id); self.views.remove(&id); self.status.remove(&id); }
 
-    fn idle_limit() -> Duration {
+    /// 测试时把一分钟缩成几秒。
+    fn scaled(limit: Duration) -> Duration {
         #[cfg(debug_assertions)]
-        if let Some(n) = std::env::var("MAILDOWN_IDLE_SECS").ok().and_then(|n| n.parse().ok()) { return Duration::from_secs(n) }
-        IDLE
+        if let Some(n) = std::env::var("MAILDOWN_MINUTE").ok().and_then(|n| n.parse::<f64>().ok()) { return limit.mul_f64(n / 60.0) }
+        limit
+    }
+
+    fn visible(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        return !self.hidden && mac::visible(&self.window);
+        #[cfg(not(target_os = "macos"))]
+        return !self.hidden && !self.occluded;
+    }
+
+    /// 系统内存是否紧张。
+    fn pressed() -> bool {
+        #[cfg(target_os = "macos")]
+        return mac::memory_pressed();
+        #[cfg(not(target_os = "macos"))]
+        return std::env::var_os("MAILDOWN_PRESSED").is_some();
     }
 
     fn can_sleep(&self, id: Uuid) -> bool {
-        (self.config.selected != Some(id) || (self.hidden && !self.covered)) && !self.popups.any(id) && self.status.get(&id).is_some_and(|s| {
-            s.place == Some(Place::Mail) && !s.loading && s.downloads == 0 && s.left.is_some_and(|t| t.elapsed() >= Self::idle_limit())
-        })
+        let Some(s) = self.status.get(&id) else { return false };
+        if s.place != Some(Place::Mail) || s.loading || s.downloads > 0 || self.popups.any(id) { return false }
+        let (since, limit) = if self.config.selected == Some(id) {
+            if self.covered { return false }
+            (self.away, if self.hidden { SOON } else { AWAY })
+        } else {
+            let newer = |other: &Uuid| *other != id && self.config.selected != Some(*other) && self.status.get(other).is_some_and(|o| o.left > s.left);
+            let limit = if Self::pressed() { Duration::ZERO } else if self.hidden || self.views.keys().any(newer) { SOON } else { RECENT };
+            (s.left, limit)
+        };
+        since.is_some_and(|t| t.elapsed() >= Self::scaled(limit))
     }
 
-    /// 窗口关闭后留在后台，正在看的邮箱也可以休眠。
-    fn hide(&mut self) {
-        self.hidden = true;
-        self.window.set_visible(false);
-        if let Some(s) = self.config.selected.and_then(|id| self.status.get_mut(&id)) { s.left = Some(Instant::now()) }
-    }
-
-    /// 重新显示窗口；正在看的邮箱如果休眠了或被系统关掉了，重新打开。
-    fn reveal(&mut self) -> Option<String> {
-        self.hidden = false;
-        self.window.set_visible(true);
-        self.window.set_focus();
-        let id = self.config.selected?;
-        if self.item(id).is_some_and(|m| m.mode == "inside") && !self.views.contains_key(&id) { return self.show(Some(id)).err() }
-        if !self.covered && self.status.get(&id).is_some_and(|s| s.stale) { self.revive(id) }
-        None
-    }
-
-    /// 先问网页有没有没写完的内容，没有才休眠；问不到答案就不动它。
-    fn doze(&self) {
+    /// 定时检查。先问网页有没有没写完的内容，没有才休眠；问不到答案就不动它。
+    fn tick(&mut self) {
+        self.look();
         for (&id, view) in self.views.iter().filter(|(id, _)| self.can_sleep(**id)) {
             let proxy = self.proxy.clone();
             let _ = view.evaluate_script_with_callback(UNFINISHED, move |answer| {
                 if answer == "false" { let _ = proxy.send_event(Msg::Sleep(id)); }
             });
         }
+        // 窗口关着、邮箱都休眠了，界面也不必留着。界面要在网页下层，所以还有网页时不能重建。
+        if self.hidden && !self.covered && self.views.is_empty() && self.ui.is_some() && self.away.is_some_and(|t| t.elapsed() >= Self::scaled(SOON)) {
+            self.ui = None;
+            #[cfg(debug_assertions)]
+            println!("UI CLOSED");
+        }
+    }
+
+    /// 记下窗口从何时起看不见；重新可见时，唤醒正在看的邮箱。
+    fn look(&mut self) {
+        if !self.visible() { self.away.get_or_insert_with(Instant::now); return }
+        self.away = None;
+        if self.watch.swap(false, Ordering::Relaxed) && !self.covered {
+            let error = self.show(self.config.selected).err();
+            self.push(error, None);
+        }
+    }
+
+    fn sleep(&mut self, id: Uuid) {
+        if !self.can_sleep(id) { return }
+        let Some(view) = self.views.remove(&id) else { return };
+        let url = view.url().ok();
+        #[cfg(target_os = "macos")]
+        mac::close(&view);
+        drop(view);
+        if let Some(s) = self.status.get_mut(&id) { (s.resume, s.place, s.stale) = (url, None, false) }
+        if self.config.selected == Some(id) && !self.hidden { self.watch.store(true, Ordering::Relaxed) }
+        #[cfg(debug_assertions)]
+        println!("SLEEP {id}");
+    }
+
+    /// 窗口关闭后留在后台，正在看的邮箱也可以休眠。
+    fn hide(&mut self) {
+        self.hidden = true;
+        self.window.set_visible(false);
+        self.away = Some(Instant::now());
+    }
+
+    /// 重新显示窗口；正在看的邮箱如果休眠了或被系统关掉了，重新打开。
+    fn reveal(&mut self) -> Option<String> {
+        (self.hidden, self.away) = (false, None);
+        self.watch.store(false, Ordering::Relaxed);
+        if self.ui.is_none() && let Err(e) = self.open_ui() { eprintln!("界面：{e}"); return Some("viewFailed".into()) }
+        self.window.set_visible(true);
+        self.window.set_focus();
+        let id = self.config.selected?;
+        if self.item(id).is_some_and(|m| m.mode == "inside") && !self.views.contains_key(&id) { return self.show(Some(id)).err() }
+        if !self.covered && self.status.get(&id).is_some_and(|s| s.stale) { self.revive(id) }
+        None
     }
 
     /// 没连上。已经有页面时保留原来的页面，只给提示。
@@ -623,6 +732,8 @@ impl App {
             "notice" => { self.notice = arg == true; self.layout() }
             #[cfg(debug_assertions)]
             "hide" => self.hide(),
+            #[cfg(all(debug_assertions, not(target_os = "macos")))]
+            "occlude" => self.occluded = arg == true,
             #[cfg(debug_assertions)]
             "reveal" => { self.reveal(); }
             #[cfg(debug_assertions)]
@@ -724,15 +835,8 @@ impl App {
             }
             Msg::Failed(id) => note = self.fail(id),
             Msg::Popup(window, event) => { self.popups.handle(window, event); return }
-            Msg::Tick => { self.doze(); return }
-            Msg::Sleep(id) => {
-                if !self.can_sleep(id) { return }
-                let url = self.views.remove(&id).and_then(|view| view.url().ok());
-                if let Some(s) = self.status.get_mut(&id) { (s.resume, s.place, s.stale) = (url, None, false) }
-                #[cfg(debug_assertions)]
-                println!("SLEEP {id}");
-                return
-            }
+            Msg::Tick => { self.tick(); return }
+            Msg::Sleep(id) => { self.sleep(id); return }
             #[cfg(target_os = "macos")]
             Msg::Native(view, notice) => match notice {
                 mac::Notice::Closed => { self.popups.close_view(view); return }
@@ -863,10 +967,12 @@ fn main() {
 
     let agent = user_agent();
     let popups = Popups::new((*event_loop).clone(), proxy.clone(), agent.clone());
-    let dark = window.theme() == Theme::Dark;
     let mut app = App {
         window, proxy: proxy.clone(), ui: None, views: HashMap::new(), status: HashMap::new(), config, dir, agent, covered: false, notice: false,
-        system_zh: system_is_chinese(), popups, hidden: false, icons: HashMap::new(),
+        system_zh: system_is_chinese(), popups, hidden: false, away: None, watch: Arc::default(),
+        #[cfg(not(target_os = "macos"))]
+        occluded: false,
+        icons: HashMap::new(),
         #[cfg(target_os = "macos")]
         menu: None,
         #[cfg(target_os = "linux")]
@@ -875,36 +981,7 @@ fn main() {
     for m in &app.config.items { if app.icon_file(m.id).exists() { app.icons.insert(m.id, 0); } }
     #[cfg(target_os = "macos")]
     app.install_menu();
-    let icon_dir = app.dir.join("icons");
-    let ui = WebViewBuilder::new()
-        .with_custom_protocol("shelf".into(), move |_, request| {
-            if let Some(id) = request.uri().path().strip_prefix("/icon/").and_then(|id| Uuid::parse_str(id).ok()) {
-                let data = fs::read(icon_dir.join(id.to_string())).unwrap_or_default();
-                return match image_type(&data) {
-                    Some(kind) => Response::builder().header("Content-Type", kind).body(data.into()).unwrap(),
-                    None => Response::builder().status(404).body(Vec::new().into()).unwrap(),
-                };
-            }
-            let (kind, body) = match request.uri().path() {
-                "/" => ("text/html", include_str!("../ui/index.html")),
-                "/app.js" => ("text/javascript", include_str!("../ui/app.js")),
-                "/style.css" => ("text/css", include_str!("../ui/style.css")),
-                "/app-icon.svg" => ("image/svg+xml", include_str!("../mac/icon.svg")),
-                _ => return Response::builder().status(404).body(Vec::new().into()).unwrap(),
-            };
-            Response::builder().header("Content-Type", format!("{kind}; charset=utf-8"))
-                .header("Content-Security-Policy", "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'")
-                .body(body.as_bytes().to_vec().into()).unwrap()
-        })
-        .with_url("shelf://localhost/")
-        .with_navigation_handler(|url| url.starts_with("shelf://localhost/"))
-        .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-        .with_ipc_handler(move |request| { let _ = proxy.send_event(Msg::Ui(request.into_body())); })
-        .with_background_color(if dark { (31, 32, 34, 255) } else { (252, 252, 252, 255) })
-        .with_accept_first_mouse(true)
-        .with_devtools(false)
-        .with_bounds(app.bounds(0.0, 0.0, 0.0));
-    app.ui = Some(app.attach(ui).expect("无法创建界面"));
+    app.open_ui().expect("无法创建界面");
 
     #[cfg(target_os = "macos")]
     if let Some(ui) = &app.ui {
@@ -912,8 +989,16 @@ fn main() {
         mac::install(ui, move |view, notice| { let _ = proxy.send_event(Msg::Native(view, notice)); });
     }
     let ticker = app.proxy.clone();
-    let every = App::idle_limit().min(Duration::from_secs(60));
-    std::thread::spawn(move || while ticker.send_event(Msg::Tick).is_ok() { std::thread::sleep(every) });
+    let watch = app.watch.clone();
+    std::thread::spawn(move || {
+        let mut waited = 0;
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            waited += 1;
+            let due = waited >= App::scaled(Duration::from_secs(20)).as_secs() || watch.load(Ordering::Relaxed);
+            if due { waited = 0; if ticker.send_event(Msg::Tick).is_err() { return } }
+        }
+    });
 
     #[cfg(debug_assertions)]
     test_hook(app.proxy.clone());
@@ -935,6 +1020,7 @@ fn main() {
                 app.push(error, None);
             }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id != app.window.id() => app.popups.close(window_id),
+            Event::WindowEvent { window_id, event: WindowEvent::Focused(true), .. } if window_id == app.window.id() => app.look(),
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.layout(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 app.remember_size();

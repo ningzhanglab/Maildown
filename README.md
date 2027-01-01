@@ -56,7 +56,7 @@ Closing the window only hides it. `⌘Q` quits.
 
 ## Limitations
 
-- Each open mailbox is a full web page and can use several hundred MB. One you have not looked at for 10 minutes is put to sleep to free that memory, and loads again when you open it. It stays awake while it has unfinished text, a pop-up window or a download. Closing the window lets the current mailbox sleep too.
+- Each open mailbox is a full web page and can use several hundred MB. To free that memory, mailboxes you are not looking at go to sleep and load again when you open them: the latest one after 5 minutes, older ones after 1 minute, and all of them at once when the Mac is short of memory. The current one sleeps 1 minute after you close the window, or after 10 minutes fully out of sight. A mailbox stays awake while it has unfinished text, a pop-up window or a download.
 - Passkeys do not work: Apple must approve an app before it can use them on other websites.
 - Google or a school may refuse to sign in inside the app, and passkeys may not work. Use the Chrome option in that case.
 - Pop-up windows, such as a separate compose window, show the domain at the start of their title. Links to other sites open in the default browser.

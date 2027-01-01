@@ -243,22 +243,67 @@ do(app, "select", f["id"], 2)
 check("a page that can't connect is reported right away", f"FAIL {f['id']}" in output, output[-4:])
 stop(app)
 
-g, h = mailbox("G", "工作", "/a"), mailbox("H", "工作", "/draft")
-(DATA / "mailboxes.json").write_text(json.dumps(dict(items=[g, h, c], selected=g["id"], pendingDelete=[])))
-app = start(MAILDOWN_IDLE_SECS="2")
+def pages(app):
+    """How many web page processes the app has."""
+    tree = subprocess.check_output(["ps", "-eo", "pid=,ppid=,comm="], text=True).split("\n")
+    rows = [line.split(None, 2) for line in tree if line]
+    family = {str(app.pid)}
+    for _ in range(6):
+        family |= {pid for pid, parent, _ in rows if parent in family}
+    return sum(pid in family and name.startswith("WebKitWebProces") for pid, _, name in rows)
+
+
+def slept(m):
+    return output.count(f"SLEEP {m['id']}")
+
+
+# One minute lasts one second here: older mailboxes sleep after 1 s, the latest after 5 s,
+# the current one after 10 s out of sight or 1 s with the window closed.
+g, h, k = mailbox("G", "工作", "/a"), mailbox("H", "工作", "/draft"), mailbox("K", "工作", "/b")
+m = mailbox("M", "工作", "/inbox")
+(DATA / "mailboxes.json").write_text(json.dumps(dict(items=[g, h, k, m], selected=g["id"], pendingDelete=[])))
+app = start(MAILDOWN_MINUTE="1")
 do(app, "select", h["id"], 2)
-do(app, "select", c["id"], 7)
-check("a mailbox left alone goes to sleep", f"SLEEP {g['id']}" in output, output[-4:])
-check("one with unfinished text stays awake", f"SLEEP {h['id']}" not in output)
-check("the one on screen stays awake", f"SLEEP {c['id']}" not in output)
+do(app, "select", k["id"], 2)
+do(app, "select", m["id"], 3)
+check("an older mailbox goes to sleep first", slept(g) == 1 and slept(k) == 0, output[-4:])
+before = pages(app)
+time.sleep(5)
+check("the latest one follows", slept(k) == 1, output[-4:])
+check("its web process is gone", pages(app) == before - 1, (before, pages(app)))
+check("one with unfinished text stays awake", slept(h) == 0)
+time.sleep(5)
+check("the one on screen stays awake", slept(m) == 0)
 visits = len(hits["/a"])
 do(app, "select", g["id"], 2)
 check("a sleeping mailbox wakes up signed in", len(hits["/a"]) == visits + 1 and hits["/a"][-1] == "who=a", hits["/a"][-2:])
+do(app, "occlude", True, 7)
+check("the current one stays awake when briefly out of sight", slept(g) == 1)
+time.sleep(7)
+check("it sleeps when out of sight for long", slept(g) == 2, output[-4:])
+visits = len(hits["/a"])
+do(app, "occlude", False, 3)
+check("it is back as soon as the window shows", len(hits["/a"]) == visits + 1)
+do(app, "hide", wait=5)
+check("with the window closed, the current one sleeps soon", slept(g) == 3, output[-4:])
+check("the interface stays while a draft is open", "UI CLOSED" not in output)
+do(app, "remove", h["id"], 1)
+do(app, "select", g["id"], 1)
+do(app, "reveal", wait=2)
 do(app, "hide", wait=6)
-check("with the window closed, the current one sleeps too", output.count(f"SLEEP {g['id']}") == 2, output[-4:])
+check("with nothing open, no web process is left", "UI CLOSED" in output and pages(app) == 0, (output[-4:], pages(app)))
 visits = len(hits["/a"])
 do(app, "reveal", wait=3)
-check("it is back when the window opens", len(hits["/a"]) == visits + 1, hits["/a"][-2:])
+check("everything is back when the window opens", len(hits["/a"]) == visits + 1 and pages(app) == 2, pages(app))
+click(80, 125)
+check("the list works after that", config()["selected"] == k["id"], config())
+stop(app)
+
+slept_k, slept_g = slept(k), slept(g)
+app = start(MAILDOWN_PRESSED="1")
+do(app, "select", g["id"], 2)
+time.sleep(20)
+check("when memory is short, others sleep at once", (slept(k), slept(g)) == (slept_k + 1, slept_g), output[-4:])
 stop(app)
 
 (DATA / "mailboxes.json").write_text("{broken")
