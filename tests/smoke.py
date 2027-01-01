@@ -43,6 +43,9 @@ PAGES = {
     "/two-links": """<title>Links</title><body style="margin:0">
         <a href="http://localhost:PORT/elsewhere" style="position:fixed;inset:0 0 50% 0">one</a>
         <a href="http://127.0.0.2:PORT/elsewhere" style="position:fixed;inset:50% 0 0 0">two</a>""",
+    "/frozen": "<title>Frozen</title><script>setTimeout(() => { while (true) {} }, 1000)</script>",
+    "/write": """<title>Write</title><body style="margin:0">
+        <div style="position:fixed;inset:0" onclick="open('/draft', '', 'width=500,height=400')">write</div>""",
     "/expired": """<title>Expired</title><script>setTimeout(() => { location = "http://localhost:PORT/school" }, 300)</script>""",
 }
 hits, output, failures = {}, [], []
@@ -462,6 +465,56 @@ check("the width is kept, and stops at the narrowest", config()["sidebar"] == 16
 click(165, 400, times=2)
 check("double-clicking the edge resets it", config()["sidebar"] is None, config())
 stop(app)
+
+# Quitting.
+def quits(app, wait=5):
+    try:
+        app.wait(wait)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def run_zh(*items):
+    (DATA / "mailboxes.json").write_text(json.dumps(dict(items=items, selected=items[0]["id"], pendingDelete=[], lang="zh")))
+    return start()
+
+
+app = run(home, searched)
+do(app, "select", searched["id"], 2)
+do(app, "quit", wait=0)
+check("with nothing unfinished, it quits at once", quits(app))
+
+drafted = mailbox("Drafted", "工作", "/draft")
+app = run_zh(home, drafted)
+do(app, "select", drafted["id"], 2)
+do(app, "select", home["id"])
+do(app, "quit", wait=0)
+check("with a draft in another mailbox, it asks first", not quits(app, 3))
+click(600, 431)
+check("Go back opens the mailbox with the draft", app.poll() is None and config()["selected"] == drafted["id"], config())
+do(app, "quit", wait=2)
+click(685, 431)
+check("Quit anyway quits", quits(app))
+
+app = run_zh(drafted)
+do(app, "hide")
+do(app, "quit", wait=2)
+click(685, 431)
+check("it also asks when the window was closed", "QUIT 1" in output[-3:] and quits(app), output[-3:])
+
+writing = mailbox("Writing", "工作", "/write")
+app = run(writing)
+click(600, 400)
+do(app, "quit", wait=0)
+check("a draft in its own window counts too", len(windows()) == 1 and not quits(app, 3), windows())
+stop(app)
+
+app = run(mailbox("Frozen", "工作", "/frozen"))
+do(app, "quit", wait=0)
+check("a page that does not answer counts as unfinished", not quits(app, 5) and output[-1] == "QUIT 1", output[-2:])
+app.kill()
+app.wait()
 
 # The settings file.
 app = run(home, searched)

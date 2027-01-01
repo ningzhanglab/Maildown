@@ -73,7 +73,7 @@ A sleeping mailbox loads again when you open it, which takes a few seconds. You 
 
 So at most two mailboxes normally stay awake: the current one and the one before it.
 
-A mailbox stays awake while it has an open message, unfinished text, a pop-up window or a download. Words left in a search box do not count. If you have used part of a page that Maildown cannot look into, such as another site's editor, the mailbox also stays awake. These checks have been tested with sample pages, not yet with the real Gmail and Outlook. Quitting the app does not check for drafts; there you rely on the website's own draft saving.
+A mailbox stays awake while it has an open message, unfinished text, a pop-up window or a download. Words left in a search box do not count. If you have used part of a page that Maildown cannot look into, such as another site's editor, the mailbox also stays awake. The maintainer has confirmed on a Mac that open messages in Gmail and Outlook stay put when you switch away. Before quitting, Maildown runs the same check and asks you first if something may be unfinished. It does not hold up logging out, restarting or shutting down; there you rely on the website's own draft saving.
 
 ## Privacy
 

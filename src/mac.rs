@@ -1,8 +1,8 @@
-//! wry 没有转发的两个系统通知：网页没连上，以及网页要求关闭自己的窗口。
+//! wry 和 tao 没有转发的系统通知：网页没连上，网页要求关闭自己的窗口，以及从程序坞等处退出。
 //!
 //! 做法是给 wry 的代理类补上对应方法。系统在设置代理时就会记下它支持哪些方法，
 //! 所以必须在创建界面之后、创建任何邮箱网页之前调用 `install`。
-use std::{cell::OnceCell, ffi::{c_char, c_int, c_void}};
+use std::{cell::{Cell, OnceCell}, ffi::{c_char, c_int, c_void}};
 
 use objc2::{
     ffi, msg_send,
@@ -14,7 +14,7 @@ use tao::{platform::macos::WindowExtMacOS, window::Window};
 use wry::{WebView, WebViewExtMacOS};
 
 #[derive(Clone)]
-pub enum Notice { Failed, Closed }
+pub enum Notice { Failed, Closed, Quit }
 
 thread_local! { static REPORT: OnceCell<Box<dyn Fn(usize, Notice)>> = const { OnceCell::new() }; }
 
@@ -33,10 +33,34 @@ extern "C-unwind" fn did_fail(_: *mut AnyObject, _: Sel, view: *mut AnyObject, _
 
 extern "C-unwind" fn did_close(_: *mut AnyObject, _: Sel, view: *mut AnyObject) { report(view, Notice::Closed) }
 
+thread_local! { static MAY_QUIT: Cell<bool> = const { Cell::new(false) }; }
+pub fn allow_quit() { MAY_QUIT.set(true) }
+
+/// 系统要求退出。先拦下来检查，没问题再自己退出。
+extern "C-unwind" fn should_quit(_: *mut AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+    const CANCEL: usize = 0;
+    const NOW: usize = 1;
+    if MAY_QUIT.get() || shutting_down() { return NOW }
+    report(std::ptr::null_mut(), Notice::Quit);
+    CANCEL
+}
+
+/// 是否因为注销、重启或关机而退出。这时拦下来会打断关机，所以不拦。
+fn shutting_down() -> bool {
+    let Some(class) = AnyClass::get(c"NSAppleEventManager") else { return false };
+    unsafe {
+        let manager: Option<Retained<AnyObject>> = msg_send![class, sharedAppleEventManager];
+        let event: Option<Retained<AnyObject>> = manager.and_then(|m| msg_send![&*m, currentAppleEvent]);
+        // kAEQuitReason，只有注销、重启和关机时才有。
+        let reason: Option<Retained<AnyObject>> = event.and_then(|e| msg_send![&*e, attributeDescriptorForKeyword: u32::from_be_bytes(*b"why?")]);
+        reason.is_some()
+    }
+}
+
 pub fn install(ui: &WebView, send: impl Fn(usize, Notice) + 'static) {
     REPORT.with(|r| { let _ = r.set(Box::new(send)); });
     let view = ui.webview();
-    // SAFETY: 两个方法的参数与类型编码一致，且只在主线程调用；类已由界面的网页注册。
+    // SAFETY: 这些方法的参数与类型编码一致，且只在主线程调用；类已由界面的网页注册。
     unsafe {
         let navigation: Option<Retained<AnyObject>> = msg_send![&*view, navigationDelegate];
         let window: Option<Retained<AnyObject>> = msg_send![&*view, UIDelegate];
@@ -49,6 +73,10 @@ pub fn install(ui: &WebView, send: impl Fn(usize, Notice) + 'static) {
         let close: extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) = did_close;
         add(navigation, sel!(webView:didFailProvisionalNavigation:withError:), std::mem::transmute::<_, Imp>(fail), c"v@:@@@");
         add(window, sel!(webViewDidClose:), std::mem::transmute::<_, Imp>(close), c"v@:@");
+        let quit: extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject) -> usize = should_quit;
+        let app: Option<Retained<AnyObject>> = AnyClass::get(c"NSApplication").and_then(|class| msg_send![class, sharedApplication]);
+        let delegate: Option<Retained<AnyObject>> = app.and_then(|app| msg_send![&*app, delegate]);
+        add(delegate, sel!(applicationShouldTerminate:), std::mem::transmute::<_, Imp>(quit), c"Q@:@");
     }
 }
 
