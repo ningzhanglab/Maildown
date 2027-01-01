@@ -590,8 +590,8 @@ impl App {
         // 载入到一半的先不动；什么都还没显示的，关掉没有损失。
         if if s.loading { !s.blank() } else { s.place.is_none() && !s.dead() } { return false }
         let (since, mut limit) = if self.config.selected == Some(id) {
-            if self.covered { return false }
-            (self.away, if self.hidden { SOON } else { AWAY })
+            // 看得见窗口时 away 是空的，不会休眠。开着设置页时关掉窗口，也照样休眠。
+            (self.away, if self.hidden || Self::pressed() { SOON } else { AWAY })
         } else {
             let rare = |id: Uuid| self.item(id).is_some_and(|m| m.rare);
             // 看一眼不常用的邮箱，或停在登录页的邮箱，不影响最近常用的那个。
@@ -707,7 +707,11 @@ impl App {
         self.window.set_visible(true);
         self.window.set_focus();
         let id = self.config.selected?;
-        if self.item(id).is_some_and(|m| m.mode == "inside") && !self.views.contains_key(&id) { return self.show(Some(id)).err() }
+        if self.item(id).is_some_and(|m| m.mode == "inside") && !self.views.contains_key(&id) {
+            // 设置页还开着，等关掉它再打开网页，免得填到一半的内容没了。
+            if self.covered { self.watch.store(true, Ordering::Relaxed); return None }
+            return self.show(Some(id)).err();
+        }
         if !self.covered && self.status.get(&id).is_some_and(|s| s.stale) { self.revive(id) }
         None
     }
@@ -927,7 +931,7 @@ impl App {
             // 侧边栏点击先不移走键盘焦点，等界面确认不是双击改名，再发 enter。
             "select" => self.show(id(arg))?,
             "enter" => self.enter_page(),
-            "cover" => { self.covered = arg == true; self.layout(); if self.covered && let Some(ui) = &self.ui { let _ = ui.focus(); } }
+            "cover" => { self.covered = arg == true; self.layout(); self.look(); if self.covered && let Some(ui) = &self.ui { let _ = ui.focus(); } }
             "collapse" => { self.config.collapsed = !self.config.collapsed; self.save(); self.layout() }
             // 拖动途中只移动网页，松手才保存。
             "width" => { self.config.sidebar = arg.as_f64().map(f64::round); self.layout() }

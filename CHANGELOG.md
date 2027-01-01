@@ -4,7 +4,23 @@ A concise, user-facing summary of **significant** changes. Follow the spirit of 
 
 Exact file diffs live in Git history. Use [records/](records/README.md) only when substantial decisions, investigations, experiments, or verification evidence need separate documentation.
 
-**Dates:** collect new entries under `## Unreleased
+**Dates:** collect new entries under `## Unreleased`. When you publish a release or snapshot, rename that section to a dated heading, `## [version] - YYYY-MM-DD` (or `## YYYY-MM-DD` if the project has no version numbers), and start a fresh `## Unreleased` above it. Use ISO dates (YYYY-MM-DD), newest first.
+
+Only a maintainer decides when to make a release; until then, entries stay under `## Unreleased`.
+
+**Links:** end each entry with a link to its PR. The PR number is known only after the PR is opened, so add the link then (a follow-up commit on the branch is fine); never guess a number.
+
+**Authors:** do not name authors or agents in entries; link the PR instead, which records who made and reviewed the change. Thanking outside contributors is welcome. AI involvement belongs in the PR and, for substantial work, in the record's **AI assistance** line.
+
+## Unreleased
+
+## [2.11.1] - 2027-01-01
+
+### Changed
+- The app icon has a darker background, so it is easier to see at small sizes ([#8](https://github.com/ningzhanglab/Maildown/pull/8)).
+
+### Fixed
+- Closing the window with the settings form open now frees the mailbox's memory too, and the mailbox on screen sleeps sooner when the Mac is short of memory and the window is out of sight ([#8](https://github.com/ningzhanglab/Maildown/pull/8)).
 
 ## [2.11.0] - 2027-01-01
 
