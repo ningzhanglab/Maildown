@@ -62,6 +62,8 @@ wrap_resource_request_handler! {
     struct Watch;
 
     impl ResourceRequestHandler {
+        // 绑定库的默认回答是取消。
+        fn on_before_resource_load(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, _callback: Option<&mut Callback>) -> ReturnValue { ReturnValue::CONTINUE }
         fn on_resource_load_complete(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, response: Option<&mut Response>, status: UrlrequestStatus, _received_content_length: i64) {
             let (Some(request), Some(response)) = (request, response) else { return };
             let (code, error) = (response.status(), response.error().get_raw());
@@ -486,6 +488,8 @@ wrap_download_handler! {
     struct Downloads { page: Shared }
 
     impl DownloadHandler {
+        // 绑定库的默认回答是不许下载。
+        fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _request_method: Option<&CefString>) -> i32 { 1 }
         fn on_before_download(&self, _browser: Option<&mut Browser>, item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> i32 {
             let (Some(item), Some(callback)) = (item, callback) else { return 0 };
             // 名称来自网页，只取最后一段。
