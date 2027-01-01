@@ -29,7 +29,7 @@ Only a maintainer decides when to make a release; until then, entries stay under
 - Links to different sites clicked in a row all open in the default browser; pages that stall are reported; automatic badges are always distinct; Cancel also undoes reordering ([#3](https://github.com/ningzhanglab/Maildown/pull/3)).
 
 ### Added
-- A line in the sidebar when a new version is out. Maildown asks GitHub once a day; this can be turned off in the menu (PRLINK).
+- A line in the sidebar when a new version is out. Maildown asks GitHub once a day; this can be turned off in the menu ([#7](https://github.com/ningzhanglab/Maildown/pull/7)).
 - Mailboxes marked as rarely used move to a folded section at the bottom of the sidebar and sleep as soon as you switch away ([#2](https://github.com/ningzhanglab/Maildown/pull/2)).
 - MIT license ([#1](https://github.com/ningzhanglab/Maildown/pull/1)).
 - Maildown, a Mac app that keeps several mailboxes in one window with separate sign-ins, a collapsible sidebar, site icons, renaming, and English and Chinese. Jumps to other websites open in the default browser, and mailboxes left alone sleep to free memory ([#1](https://github.com/ningzhanglab/Maildown/pull/1)).
