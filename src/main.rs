@@ -31,7 +31,10 @@ use tao::{
 use uuid::Uuid;
 use wry::{NewWindowResponse, PageLoadEvent, PermissionResponse, Rect, WebView, WebViewBuilder, http::Response};
 
+/// 侧边栏的默认宽度，以及拖动时的最窄和最宽。最窄时，顶部的按钮仍不会碰到窗口的三个圆点。
 const SIDEBAR: f64 = 200.0;
+const NARROWEST: f64 = 168.0;
+const WIDEST: f64 = 320.0;
 /// 收起后的宽度，刚好容下窗口左上角的三个按钮。
 const RAIL: f64 = 76.0;
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
@@ -82,6 +85,8 @@ struct Config {
     pending_delete: Vec<Uuid>,
     size: Option<(f64, f64)>,
     collapsed: bool,
+    /// 拖动过的侧边栏宽度；空表示默认。
+    sidebar: Option<f64>,
     /// 侧边栏底部的“不常用”已展开。
     rare_open: bool,
     /// "zh" 或 "en"；空表示跟随系统。
@@ -297,7 +302,9 @@ fn system_is_chinese() -> bool {
 
 impl App {
     fn zh(&self) -> bool { self.config.lang.as_deref().map_or(self.system_zh, |l| l == "zh") }
-    fn sidebar(&self) -> f64 { if self.config.collapsed { RAIL } else { SIDEBAR } }
+    /// 侧边栏展开时的宽度。
+    fn width(&self) -> f64 { self.config.sidebar.unwrap_or(SIDEBAR).clamp(NARROWEST, WIDEST) }
+    fn sidebar(&self) -> f64 { if self.config.collapsed { RAIL } else { self.width() } }
     fn icon_file(&self, id: Uuid) -> PathBuf { self.dir.join("icons").join(id.to_string()) }
 
     /// 后台下载网站自己的图标，不带任何登录信息。
@@ -829,6 +836,9 @@ impl App {
             "enter" => self.enter_page(),
             "cover" => { self.covered = arg == true; self.layout(); if self.covered && let Some(ui) = &self.ui { let _ = ui.focus(); } }
             "collapse" => { self.config.collapsed = !self.config.collapsed; self.save(); self.layout() }
+            // 拖动途中只移动网页，松手才保存。
+            "width" => { self.config.sidebar = arg.as_f64().map(f64::round); self.layout() }
+            "widthDone" => self.save(),
             "rareOpen" => { self.config.rare_open = arg == true; self.save() }
             "lang" => {
                 self.config.lang = arg.as_str().filter(|l| ["zh", "en"].contains(l)).map(str::to_owned);
@@ -868,7 +878,7 @@ impl App {
             v["rejected"] = json!(s.is_some_and(|s| s.rejected));
             v
         }).collect();
-        let state = json!({ "items": items, "selected": self.config.selected, "covered": self.covered, "collapsed": self.config.collapsed, "rareOpen": self.config.rare_open, "lang": if self.zh() { "zh" } else { "en" }, "error": error, "note": note, "problem": problem });
+        let state = json!({ "items": items, "selected": self.config.selected, "covered": self.covered, "collapsed": self.config.collapsed, "width": self.width(), "rareOpen": self.config.rare_open, "lang": if self.zh() { "zh" } else { "en" }, "error": error, "note": note, "problem": problem });
         if let Some(ui) = &self.ui { let _ = ui.evaluate_script(&format!("window.update&&update({state})")); }
     }
 
@@ -906,7 +916,7 @@ impl App {
                 let v: Value = serde_json::from_str(&text).unwrap_or_default();
                 let name = v["do"].as_str().unwrap_or("");
                 error = self.act(name, &v["arg"]).err();
-                if name == "drag" || name == "zoom" { return }
+                if ["drag", "zoom", "width"].contains(&name) { return }
             }
             Msg::Page(id, finished, url) => {
                 if !finished && !self.arrive(id, &url) { return }

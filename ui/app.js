@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id)
 const COLORS = ['#5b7f9c', '#b0665c', '#6b8f71', '#b08d4f', '#85719b', '#7c8288']
 const TEXT = {
   zh: {
-    add: '添加邮箱', back: '后退', reload: '刷新', settings: '邮箱设置', collapse: '收起侧边栏', expand: '展开侧边栏', mailboxes: '邮箱',
+    add: '添加邮箱', back: '后退', reload: '刷新', settings: '邮箱设置', collapse: '收起侧边栏', expand: '展开侧边栏', mailboxes: '邮箱', resize: '拖动调整宽度，双击恢复默认',
     kind: '类型', work: '工作 Outlook', outlook: '个人 Outlook', custom: '其他', url: '网址', name: '名称', group: '分类', color: '标记色', order: '顺序', badge: '角标', badgeHint: '收起侧边栏时显示在图标右下角，最多两个字。留空时，图标相同的邮箱会自动标记。',
     rare: '不常用', rareHint: '移到侧边栏底部，切走后马上休眠，节省内存。',
     chrome: '改用单独的浏览器窗口', chromeHint: '软件里登录不了时再勾选，用 Chrome、Edge 或 Brave 打开。',
@@ -21,7 +21,7 @@ const TEXT = {
     preset: { work: ['工作 Outlook', '工作'], outlook: ['个人 Outlook', '个人'], gmail: ['个人 Gmail', '个人'], custom: ['', '个人'] }, groups: {},
   },
   en: {
-    add: 'Add mailbox', back: 'Back', reload: 'Reload', settings: 'Mailbox settings', collapse: 'Collapse sidebar', expand: 'Expand sidebar', mailboxes: 'Mailboxes',
+    add: 'Add mailbox', back: 'Back', reload: 'Reload', settings: 'Mailbox settings', collapse: 'Collapse sidebar', expand: 'Expand sidebar', mailboxes: 'Mailboxes', resize: 'Drag to resize, double-click to reset',
     kind: 'Type', work: 'Work Outlook', outlook: 'Personal Outlook', custom: 'Other', url: 'Address', name: 'Name', group: 'Group', color: 'Marker', order: 'Order', badge: 'Badge', badgeHint: 'Shown on the icon when the sidebar is collapsed, up to 2 characters. Leave empty to mark only mailboxes with the same icon.',
     rare: 'Rarely used', rareHint: 'Moves to the bottom of the sidebar and sleeps when you switch away.',
     chrome: 'Use a separate browser window', chromeHint: 'If you can’t sign in here. Opens Chrome, Edge or Brave.',
@@ -55,6 +55,7 @@ const form = $('form')
 let state = { items: [], selected: null }
 let editing = null // 正在编辑的邮箱 id
 let touched = false
+let resizing = false // 正在拖动侧边栏边缘
 let moved = 0 // 设置里上移、下移了几步，保存时才生效
 let noteTimer
 let enterTimer
@@ -97,6 +98,7 @@ window.update = (next) => {
 
 function render() {
   document.body.classList.toggle('narrow', Boolean(state.collapsed))
+  if (!resizing) setWidth(state.width)
   if (!renaming && !pressed) renderList()
   tip($('collapse'), state.collapsed ? 'expand' : 'collapse')
   const item = current()
@@ -325,9 +327,34 @@ $('remove').onclick = () => {
 }
 document.querySelectorAll('[data-do]').forEach((b) => { b.onclick = () => send(b.dataset.do) })
 
+// 拖动侧边栏右边缘调整宽度。范围与主程序一致。
+function setWidth(w) { document.body.style.setProperty('--w', `${w}px`) }
+$('edge').onpointerdown = (e) => {
+  if (e.button !== 0) return
+  resizing = true
+  $('edge').setPointerCapture(e.pointerId)
+  // 按住的位置离边缘有一点距离，减掉它，免得一按就跳。
+  const gap = $('side').offsetWidth - e.clientX
+  let width = null
+  let frame = 0
+  $('edge').onpointermove = (move) => {
+    const next = Math.round(Math.min(320, Math.max(168, move.clientX + gap)))
+    if (next === width || (width === null && next === state.width)) return
+    width = next
+    frame ||= requestAnimationFrame(() => { frame = 0; setWidth(width); send('width', width) })
+  }
+  $('edge').onpointerup = $('edge').onpointercancel = () => {
+    $('edge').onpointermove = $('edge').onpointerup = $('edge').onpointercancel = null
+    cancelAnimationFrame(frame)
+    resizing = false
+    if (width !== null) { setWidth(width); send('width', width); send('widthDone') }
+  }
+}
+$('edge').ondblclick = () => { send('width'); send('widthDone') }
+
 // 左侧空白处可以拖动窗口，双击放大。
 $('side').addEventListener('mousedown', (e) => {
-  if (e.button !== 0 || e.target.closest('button')) return
+  if (e.button !== 0 || e.target.closest('button, #edge')) return
   send(e.detail === 2 ? 'zoom' : 'drag')
 })
 send('ready')

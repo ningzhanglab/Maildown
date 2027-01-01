@@ -38,6 +38,8 @@ The app is written to `dist/Maildown.app`. **This script has not been run yet.**
 
 The app is not notarized by Apple. If you copy it from another computer, macOS blocks the first launch; you can allow it in System Settings → Privacy & Security.
 
+Drag the right edge of the sidebar to change its width, or double-click the edge to reset it.
+
 ## Keyboard shortcuts
 
 | Shortcut | Action |

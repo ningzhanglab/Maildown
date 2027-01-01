@@ -439,6 +439,30 @@ for button, expected in ((866, [home["id"], searched["id"]]), (926, [searched["i
     check("Save keeps a new order" if button == 926 else "Cancel leaves the order alone", order() == expected, config())
 stop(app)
 
+# Dragging the sidebar's edge. The pointer leaves the sidebar and passes over the mail page on the way.
+def drag(*xs):
+    window = main_window()
+    subprocess.run(["xdotool", "mousemove", "--window", window, str(xs[0]), "400", "mousedown", "1"], check=True)
+    for x in xs[1:]:
+        subprocess.run(["xdotool", "mousemove", "--window", window, str(x), "400"], check=True)
+        time.sleep(.15)
+    subprocess.run(["xdotool", "mouseup", "1"], check=True)
+    time.sleep(1)
+
+
+app = run(home)
+drag(197, 220, 250, 277)
+check("dragging the edge widens the sidebar", config()["sidebar"] == 280, config())
+drag(277, 500, 700)
+check("it stops at the widest", config()["sidebar"] == 320, config())
+stop(app)
+app = start()
+drag(317, 200, 60)
+check("the width is kept, and stops at the narrowest", config()["sidebar"] == 168, config())
+click(165, 400, times=2)
+check("double-clicking the edge resets it", config()["sidebar"] is None, config())
+stop(app)
+
 # The settings file.
 app = run(home, searched)
 stop(app)
