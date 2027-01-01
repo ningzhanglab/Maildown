@@ -13,6 +13,8 @@ pub fn now() -> u64 { SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |t|
 
 /// 去哪里查。测试构建只在指定了地址时才查。
 pub fn source() -> Option<String> {
+    // 试验版不发布在那里。
+    if cfg!(feature = "chromium") { return None }
     if cfg!(debug_assertions) { std::env::var("MAILDOWN_RELEASES").ok() } else { Some(RELEASES.to_owned()) }
 }
 

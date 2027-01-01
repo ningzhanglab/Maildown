@@ -7,6 +7,7 @@
 It covers what Linux cannot: Mac pop-ups, load failures, web storage, sleeping and quitting.
 Nothing here uses a real mailbox. Settings go to a temporary folder.
 """
+import base64
 import http.server
 import json
 import os
@@ -21,10 +22,15 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / "dist/Maildown.app/Contents/MacOS/Maildown"
+# MAILDOWN_ENGINE=chromium tests the trial version instead.
+CHROMIUM = os.environ.get("MAILDOWN_ENGINE") == "chromium"
+APP = ROOT / ("dist/Chromium" if CHROMIUM else "dist") / "Maildown.app/Contents/MacOS/Maildown"
+# The interface has a web process of its own in WebKit, which is not counted for Chromium.
+UI = 0 if CHROMIUM else 1
+PROCESS = "Maildown Helper .Renderer." if CHROMIUM else "com.apple.WebKit.WebContent"
 SHOTS = ROOT / "dist/screenshots"
 HOME = Path(tempfile.mkdtemp())
-DATA = HOME / "Library/Application Support/MailShelf"
+DATA = HOME / "Library/Application Support" / ("Maildown CEF" if CHROMIUM else "MailShelf")
 DATA.mkdir(parents=True)
 SHOTS.mkdir(parents=True, exist_ok=True)
 WROTE = "<script>document.querySelector('textarea').dispatchEvent(new InputEvent('input', { bubbles: true }))</script>"
@@ -126,22 +132,33 @@ def press(app, text):
 
 def shot(name):
     subprocess.run(["screencapture", "-x", str(SHOTS / f"{name}.png")], check=False)
+    if CHROMIUM and os.environ.get("GITHUB_ACTIONS"):
+        small = SHOTS / f"{name}.jpg"
+        subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "35", "-Z", "900", str(SHOTS / f"{name}.png"), "--out", str(small)], capture_output=True, check=False)
+        if small.exists() and small.stat().st_size < 45000:
+            print(f"::notice title=shot {name}::{base64.b64encode(small.read_bytes()).decode()}", flush=True)
 
 
 def pages():
     """Web page processes of every app. Nothing else on the test machine should start or stop any."""
-    found = subprocess.run(["pgrep", "-f", "com.apple.WebKit.WebContent"], capture_output=True, text=True).stdout.split()
+    found = subprocess.run(["pgrep", "-f", PROCESS], capture_output=True, text=True).stdout.split()
     return len(found)
 
 
 def pids():
-    return set(subprocess.run(["pgrep", "-f", "com.apple.WebKit.WebContent"], capture_output=True, text=True).stdout.split())
+    return set(subprocess.run(["pgrep", "-f", PROCESS], capture_output=True, text=True).stdout.split())
 
 
 def describe():
     """Age and memory of each web page process."""
-    found = subprocess.run("ps -axo etime=,rss=,comm= | grep WebKit.WebContent | grep -v grep | awk '{print $1, int($2/1024) \"MB\"}'", shell=True, capture_output=True, text=True)
+    found = subprocess.run("ps -axo etime=,rss=,comm= | grep -E 'WebKit.WebContent|Helper .Renderer' | grep -v grep | awk '{print $1, int($2/1024) \"MB\"}'", shell=True, capture_output=True, text=True)
     return found.stdout.split("\n")[:-1]
+
+
+def kinds():
+    """What Chromium started each web page process for."""
+    rows = subprocess.run(["ps", "-axww", "-o", "args="], capture_output=True, text=True).stdout.splitlines()
+    return [[part for part in row.split(" --") if part.startswith(("extension", "renderer-client-id", "instant", "top-chrome", "pdf", "origin"))] for row in rows if "--type=renderer" in row]
 
 
 def quits(app, wait=8):
@@ -164,19 +181,34 @@ def sign_ins():
     do(app, "select", b["id"], 3)
     do(app, "reload", wait=2)
     check("mailboxes do not share sign-ins", hits["/b"][0] == "" and hits["/b"][-1] == "who=b", hits.get("/b"))
-    check("pages are told the Safari version", "Version/" in hits["agent"][-1] and "Safari/" in hits["agent"][-1], hits["agent"][-1])
+    check("pages are told a browser version", ("Chrome/" if CHROMIUM else "Version/") in hits["agent"][-1] and "Safari/" in hits["agent"][-1], hits["agent"][-1])
     check("the list is drawn", ask(app, "ui", "document.querySelectorAll('#list .box').length") == 2)
     shot("sidebar")
     system_quit(app)
+    asked = time.time()
     check("it quits when asked to", quits(app), output[-3:])
+    asked = time.time() - asked
+    if CHROMIUM:
+        time.sleep(.5)
+        took = [int(line.split()[1]) for line in output if line.startswith("STOPPED")]
+        print(f"::notice title=Quitting::{[line for line in output if line.startswith(('PAGES', 'STOPPED'))]} {asked:.1f} s in all", flush=True)
+        check("quitting is quick", took and took[-1] < 800 and asked < 2.5, output[-3:])
     stop(app)
     app = start()
     do(app, "select", a["id"], 2)
     check("sign-in survives a restart", hits["/a"][-1] == "who=a", hits["/a"])
-    do(app, "remove", b["id"], 0)
-    check("a deleted mailbox's sign-in data is removed while the app runs", until(lambda: config()["pendingDelete"] == [], 70), config())
-    do(app, "remove", a["id"], 0)
-    check("also for the mailbox on screen", until(lambda: config()["pendingDelete"] == [], 70), config())
+    if CHROMIUM:
+        do(app, "remove", b["id"], 2)
+        system_quit(app)
+        check("it quits after that", quits(app))
+        stop(app)
+        app = start()
+        check("a deleted mailbox's sign-in data is removed at the next start", until(lambda: config()["pendingDelete"] == [], 20) and not (DATA / "Chromium" / b["id"]).exists(), config())
+    else:
+        do(app, "remove", b["id"], 0)
+        check("a deleted mailbox's sign-in data is removed while the app runs", until(lambda: config()["pendingDelete"] == [], 70), config())
+        do(app, "remove", a["id"], 0)
+        check("also for the mailbox on screen", until(lambda: config()["pendingDelete"] == [], 70), config())
     stop(app)
 
 
@@ -188,12 +220,12 @@ def links():
     do(app, "page", f"location.href = '{other}'", 3)
     check("leaving the mail site opens the default browser", output.count(f"OUTSIDE {other}") == 1, output[-4:])
     check("the mailbox goes back to its own page", ask(app, "page", "location.pathname") == "/bridge")
-    do(app, "page", "window.open('/draft', '', 'width=500,height=400'); 1", 3)
+    do(app, "page", "(window.open('/draft', '', 'width=500,height=400'), 1)", 3)
     check("a pop-up shows its domain in the title", "POPUP 127.0.0.1 — Draft" in output, output[-4:])
     shot("popup")
     stop(app)
     app = start(a)
-    do(app, "page", "window.open('/done', '', 'width=500,height=400'); 1", 1)
+    do(app, "page", "(window.open('/done', '', 'width=500,height=400'), 1)", 1)
     opened = until(lambda: "POPUP 127.0.0.1 — Done" in output, 5)
     check("a pop-up closes when its page asks to", opened and until(lambda: ask(app, "windows", "") == 1, 8), (output[-4:], ask(app, "windows", "")))
     stop(app)
@@ -221,7 +253,7 @@ def sleeping():
         do(app, "select", m["id"], 3)
     check("mailboxes you switch away from go to sleep", until(lambda: slept(a) == 1), output[-4:])
     check("drafts keep mailboxes awake", slept(draft) == slept(new) == 0, output[-4:])
-    check("sleeping ends the web process", until(lambda: pages() == before + 4, 20), (before, pages()))
+    check("sleeping ends the web process", until(lambda: pages() == before + 3 + UI, 20), (before, pages(), describe(), kinds()))
     visits = len(hits["/a"])
     do(app, "select", a["id"], 3)
     check("it wakes up signed in", len(hits["/a"]) == visits + 1 and hits["/a"][-1] == "who=a", hits["/a"][-2:])
@@ -237,7 +269,7 @@ def sleeping():
     time.sleep(5)
     do(app, "unused", wait=0)
     check("one left open for long is opened afresh", until(lambda: f"REFRESH {a['id']}" in output and len(hits["/a"]) == visits + 2, 15), (output[-3:], len(hits["/a"]) - visits))
-    check("the old web process really ends", until(lambda: len(pids() & first) <= 1, 15), (sorted(first), sorted(pids()), describe()))
+    check("the old web process really ends", until(lambda: len(pids() & first) <= UI, 15), (sorted(first), sorted(pids()), describe()))
     stop(app)
     left = until(lambda: pages() == before, 30)
 
@@ -245,6 +277,21 @@ def sleeping():
     running = describe()
     visits = len(hits["/a"])
     do(app, "hide", wait=0)
+    if CHROMIUM:
+        # Chromium itself cannot be released, so the app quits.
+        check("with the window closed, the app quits", quits(app, 30) and app.poll() == 0, (app.poll(), output[-4:]))
+        check("no web process is left", until(lambda: pages() == 0, 20), describe())
+        stop(app)
+        seen = len(hits["/a"])
+        app = start(a, MAILDOWN_MINUTE="3")
+        check("it opens signed in the next time", len(hits["/a"]) == seen + 1 and hits["/a"][-1] == "who=a", hits["/a"][-2:])
+        do(app, "select", a["id"], 1)
+        stop(app)
+        app = start(draft, MAILDOWN_MINUTE="3")
+        do(app, "hide", wait=0)
+        check("but not while a draft is open", not quits(app, 15), output[-4:])
+        stop(app)
+        return
     check("with the window closed, everything is released", until(lambda: "UI CLOSED" in output, 30) and until(lambda: pages() == before, 60), dict(before=before, left=left, running=running, now=describe(), closed="UI CLOSED" in output))
     do(app, "reveal", wait=4)
     check("everything is back when the window opens", len(hits["/a"]) == visits + 1 and ask(app, "ui", "document.querySelectorAll('#list .box').length") == 1)
@@ -252,7 +299,21 @@ def sleeping():
     stop(app)
 
 
+def way_out():
+    """The button for when you can't sign in here."""
+    if not os.environ.get("GITHUB_ACTIONS") or not Path("/Applications/Google Chrome.app").exists():
+        return  # It opens Chrome, which would be a surprise on your own Mac.
+    app = start(mailbox("/a"))
+    do(app, "useBrowser", wait=3)
+    check("the mailbox moves to a browser window", config()["items"][0]["mode"] == "browser", config())
+    check("the browser has its own profile for it", (DATA / "BrowserProfiles" / config()["items"][0]["id"]).exists())
+    stop(app)
+    subprocess.run(["pkill", "-f", str(DATA / "BrowserProfiles")], check=False)
+
+
 def updates():
+    if CHROMIUM:
+        return  # The trial version does not look for updates.
     app = start(mailbox("/a"), MAILDOWN_RELEASES=BASE + "/release", MAILDOWN_MINUTE="3")
     check("a new version is found", until(lambda: config()["latest"] == "9999.1.0"), config())
     time.sleep(1)
@@ -262,7 +323,7 @@ def updates():
     stop(app)
 
 
-for group in (sign_ins, links, failing, sleeping, updates):
+for group in (sign_ins, links, failing, sleeping, updates, way_out):
     try:
         group()
     except Exception:

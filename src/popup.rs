@@ -1,4 +1,5 @@
 //! 网页弹出的窗口：写信、登录。标题始终以当前域名开头；外部链接交给默认浏览器。
+#![cfg_attr(feature = "chromium", allow(dead_code))]
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,

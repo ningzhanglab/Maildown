@@ -94,7 +94,9 @@ form footer #remove.sure{color:var(--bad)}
 
 /* 网页上方的域名栏 */
 #site{position:fixed;z-index:1;top:0;left:var(--w,200px);right:0;height:32px;margin:0;padding:0 16px;display:flex;align-items:center;gap:8px;background:var(--side);box-shadow:inset 0 -1px var(--line);color:var(--soft);font-size:12px;white-space:nowrap;overflow:hidden}
-#site strong{color:var(--ink);font-weight:500}
+#site strong{color:var(--ink);font-weight:500;overflow:hidden;text-overflow:ellipsis}
+#stuck{margin-left:auto;flex:none;color:var(--soft);font-size:12px}
+#stuck:hover{color:var(--ink)}
 
 /* 收起的侧边栏 */
 .narrow aside{width:76px;align-items:center}

@@ -14,10 +14,15 @@ Only a maintainer decides when to make a release; until then, entries stay under
 
 ## Unreleased
 
-## [2.11.1] - 2027-01-01
+## [2.12.0] - 2027-01-01
+
+### Added
+- A trial version that shows mail pages with Chromium instead of the engine of macOS, as a second download. It has its own sign-ins and takes the place of the regular app. Closing its window quits it after about a minute, unless a draft or download is open ([#9](https://github.com/ningzhanglab/Maildown/pull/9)).
+- School and company sign-in sites have a button that opens the mailbox in a separate browser window when you can't sign in ([#9](https://github.com/ningzhanglab/Maildown/pull/9)).
 
 ### Changed
-- The app icon has a darker background, so it is easier to see at small sizes ([#8](https://github.com/ningzhanglab/Maildown/pull/8)).
+- More school and company sign-in pages, such as Okta, Duo and ADFS, stay in the app when your mailbox sends you there ([#9](https://github.com/ningzhanglab/Maildown/pull/9)).
+- The app has a new icon with a dark background, easier to see at small sizes ([#9](https://github.com/ningzhanglab/Maildown/pull/9)).
 
 ### Fixed
 - Closing the window with the settings form open now frees the mailbox's memory too, and the mailbox on screen sleeps sooner when the Mac is short of memory and the window is out of sight ([#8](https://github.com/ningzhanglab/Maildown/pull/8)).

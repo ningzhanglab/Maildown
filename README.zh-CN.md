@@ -12,11 +12,26 @@
 
 适用于 **Apple 芯片的 Mac，macOS 14 或更高版本**。点屏幕左上角的苹果菜单 →「关于本机」就能查看。
 
-1. 打开 [GitHub 发布页](https://github.com/ningzhanglab/Maildown/releases)。如果已有发布版本，展开最新版下方的 **Assets**，下载 Maildown 的 Mac 应用包。
+1. 打开 [GitHub 发布页](https://github.com/ningzhanglab/Maildown/releases)。如果已有发布版本，展开最新版下方的 **Assets**，下载 Maildown 的 Mac 应用包。一共有两个，见[选哪个版本？](#选哪个版本)
 2. 在访达里打开「下载」，双击 ZIP 解压或双击 DMG 打开磁盘映像，找到 **Maildown.app**（有时只显示为 **Maildown**）。
 3. 把 **Maildown** 拖进「应用程序」，再从「应用程序」双击打开。看到「添加邮箱」就装好了。
 
 > **找不到下载按钮？** 如果页面显示 “There aren’t any releases here”，说明还没有发布安装包。**Code → Download ZIP** 和 **Source code** 都是源码，解压后不能直接打开 Maildown。
+
+## 选哪个版本？
+
+两个版本的界面和用法一样，区别在显示邮箱网页的内核。不确定就选正式版。
+
+| | 正式版 | Chromium 版（试验） |
+|---|---|---|
+| **文件名** | `Maildown-版本号.zip` | `Maildown-Chromium-版本号.zip` |
+| **内核** | macOS 自带 | Chromium，与 Chrome 同源 |
+| **大小** | 很小 | 约 300 MB |
+| **内核更新** | 随 macOS 更新 | 只能随 Maildown 新版本更新 |
+| **关闭窗口后** | 留在后台 | 约一分钟后退出，有草稿或下载时除外 |
+| **新版本** | 在侧边栏提醒 | 需要自己来这里查看 |
+
+两个装好后都叫 **Maildown**，放进「应用程序」时后装的会替换先装的。它们各自保存邮箱和登录状态，换版本后要重新添加。「关于 Maildown」里的版本号带 “(Chromium)” 的就是试验版。
 
 ## 首次打开时，Mac 提示无法验证开发者怎么办？
 

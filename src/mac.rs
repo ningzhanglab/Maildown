@@ -55,6 +55,7 @@ pub fn install(ui: &WebView, send: impl Fn(usize, Notice) + 'static) {
 /// 不保留后退用的旧页面，登录时经过的网站就不会一直占着内存。后退仍可用，只是会重新载入。
 ///
 /// 这个开关不在苹果的公开接口里，所以先确认系统支持，不支持就跳过。
+#[cfg_attr(feature = "chromium", allow(dead_code))]
 pub fn forget_pages(view: &WebView) {
     let view = view.webview();
     unsafe {

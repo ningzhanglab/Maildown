@@ -42,7 +42,7 @@ Only a maintainer decides when to release.
 1. In a pull request, set the version in `Cargo.toml`, `Cargo.lock` and `mac/Info.plist`, and rename `## Unreleased` in `CHANGELOG.md` to `## [version] - YYYY-MM-DD` with a new, empty `## Unreleased` above it. `python3 scripts/release-notes.py` tells you if something is missing.
 2. Merge it, then open **Actions → Release → Run workflow** on `main`, or push a tag such as `v2.10.0`.
 
-GitHub then runs all tests, builds the app on a Mac and publishes it. Nothing is published if a test fails or the version already exists.
+GitHub then runs all tests, builds the app and its Chromium trial version on a Mac and publishes both. Nothing is published if a test fails or the version already exists.
 
 ## Project-specific checks
 

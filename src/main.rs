@@ -1,5 +1,7 @@
 //! Maildown：用系统自带的网页内核，把多个邮箱的官方网页放进一个窗口。
 //! 邮箱网页没有任何通往本程序的接口；只有自带界面（shelf://）可以发指令。
+#[cfg(feature = "chromium")]
+mod chromium;
 #[cfg(target_os = "macos")]
 mod mac;
 mod popup;
@@ -19,7 +21,7 @@ use std::{
 };
 
 use popup::{PopupEvent, Popups};
-use sites::{Place, host, place};
+use sites::{Place, host, looks_like_sign_in, place};
 use storage::Storage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -30,7 +32,9 @@ use tao::{
     window::{Theme, Window, WindowBuilder, WindowId},
 };
 use uuid::Uuid;
-use wry::{NewWindowResponse, PageLoadEvent, PermissionResponse, Rect, WebView, WebViewBuilder, http::Response};
+#[cfg(not(feature = "chromium"))]
+use wry::{PageLoadEvent, PermissionResponse};
+use wry::{NewWindowResponse, Rect, WebView, WebViewBuilder, http::Response};
 
 /// 侧边栏的默认宽度，以及拖动时的最窄和最宽。最窄时，顶部的按钮仍不会碰到窗口的三个圆点。
 const SIDEBAR: f64 = 200.0;
@@ -51,7 +55,8 @@ const HANDOFF_GAP: Duration = Duration::from_secs(30);
 /// 窗口关闭后的全部邮箱；登录被拒绝和没打开的页面。
 const SOON: Duration = Duration::from_secs(60);
 /// 刚切走的那一个稍等一下，点错了马上切回来时不必重新载入。
-const RECENT: Duration = Duration::from_secs(10);
+/// Chromium 每个网页占得少些，可以多等一会儿。
+const RECENT: Duration = Duration::from_secs(if cfg!(feature = "chromium") { 60 } else { 10 });
 /// 正在看的邮箱，窗口却一直被完全挡住、最小化或锁屏。
 const AWAY: Duration = Duration::from_secs(10 * 60);
 /// 登录途中的页面。留得久一些：你可能正去别的邮箱找验证码。
@@ -128,6 +133,9 @@ struct Status {
     crashed: Option<Instant>,
     /// 网页被系统关掉了，下次显示时重新载入。
     stale: bool,
+    /// 离开后已经让它交出过内存。只有 Chromium 版用到。
+    #[cfg_attr(not(feature = "chromium"), allow(dead_code))]
+    trimmed: bool,
     /// 从什么时候起没再显示。
     left: Option<Instant>,
     /// 网页打开的时间。
@@ -177,6 +185,7 @@ enum Msg {
     /// 没连上，立即知道，不必等超时。
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     Failed(Uuid),
+    #[cfg_attr(feature = "chromium", allow(dead_code))]
     Popup(WindowId, PopupEvent),
     /// 定时检查哪些邮箱可以休眠。
     Tick,
@@ -200,11 +209,16 @@ enum Msg {
     Menu(String),
 }
 
+#[cfg(feature = "chromium")]
+use chromium::Page;
+#[cfg(not(feature = "chromium"))]
+type Page = WebView;
+
 struct App {
     window: Window,
     proxy: EventLoopProxy<Msg>,
     ui: Option<WebView>,
-    views: HashMap<Uuid, WebView>,
+    views: HashMap<Uuid, Page>,
     status: HashMap<Uuid, Status>,
     config: Config,
     storage: Storage,
@@ -474,6 +488,21 @@ impl App {
         Ok(())
     }
 
+    #[cfg(feature = "chromium")]
+    fn open_view(&mut self, item: &Mailbox) -> wry::Result<()> {
+        let id = item.id;
+        let bounds = self.page_bounds(id);
+        let status = self.status.entry(id).or_default();
+        status.opened = Some(Instant::now());
+        let (login_seen, url) = (status.login_seen.clone(), status.resume.take().unwrap_or_else(|| item.url.clone()));
+        let page = Page::open(&self.window, &self.dir, id, item.url.clone(), url, login_seen, self.proxy.clone(), bounds);
+        self.views.insert(id, page);
+        self.opened.insert(id);
+        self.start_loading(id);
+        Ok(())
+    }
+
+    #[cfg(not(feature = "chromium"))]
     fn open_view(&mut self, item: &Mailbox) -> wry::Result<()> {
         let id = item.id;
         let (page, begin, done) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
@@ -554,8 +583,10 @@ impl App {
     }
 
     /// 关掉网页，立即释放内存。
-    fn end(view: WebView) {
-        #[cfg(target_os = "macos")]
+    fn end(view: Page) {
+        #[cfg(feature = "chromium")]
+        view.close();
+        #[cfg(all(target_os = "macos", not(feature = "chromium")))]
         mac::close(&view);
         drop(view);
     }
@@ -584,9 +615,15 @@ impl App {
         return std::env::var_os("MAILDOWN_PRESSED").is_some();
     }
 
+    fn has_popup(&self, id: Uuid) -> bool {
+        #[cfg(feature = "chromium")]
+        if self.views.get(&id).is_some_and(Page::has_popups) { return true }
+        self.popups.any(id)
+    }
+
     fn can_sleep(&self, id: Uuid) -> bool {
         let Some(s) = self.status.get(&id) else { return false };
-        if s.downloads > 0 || self.popups.any(id) { return false }
+        if s.downloads > 0 || self.has_popup(id) { return false }
         // 载入到一半的先不动；什么都还没显示的，关掉没有损失。
         if if s.loading { !s.blank() } else { s.place.is_none() && !s.dead() } { return false }
         let (since, mut limit) = if self.config.selected == Some(id) {
@@ -637,11 +674,17 @@ impl App {
         self.look();
         self.doze();
         self.freshen();
+        #[cfg(feature = "chromium")]
+        self.trim();
         if !self.config.pending_delete.is_empty() { self.purge() }
         if !self.hidden { self.check_updates(false) }
         // 窗口关着、邮箱都休眠了，界面也不必留着。界面要在网页下层，所以还有网页时不能重建。
         if self.hidden && !self.covered && self.views.is_empty() && self.ui.is_some() && self.away.is_some_and(|t| t.elapsed() >= Self::scaled(SOON)) {
-            if let Some(ui) = self.ui.take() { Self::end(ui) }
+            if let Some(ui) = self.ui.take() {
+                #[cfg(target_os = "macos")]
+                mac::close(&ui);
+                drop(ui);
+            }
             #[cfg(debug_assertions)]
             println!("UI CLOSED");
         }
@@ -659,7 +702,7 @@ impl App {
 
     fn can_refresh(&self, id: Uuid) -> bool {
         let long = |since: Option<Instant>, limit| since.is_some_and(|t| t.elapsed() >= Self::scaled(limit));
-        self.config.selected == Some(id) && !self.covered && !self.hidden && !self.popups.any(id) && long(self.unused, UNUSED)
+        self.config.selected == Some(id) && !self.covered && !self.hidden && !self.has_popup(id) && long(self.unused, UNUSED)
             && self.status.get(&id).is_some_and(|s| s.place == Some(Place::Mail) && !s.loading && !s.dead() && s.downloads == 0 && long(s.opened, LONG))
     }
 
@@ -690,6 +733,23 @@ impl App {
         (s.place, s.site, s.stale, s.loading, s.failed, s.rejected) = (None, None, false, false, false, false);
         s.attempt += 1;
         Self::end(view);
+    }
+
+    /// 让刚离开的邮箱先交出用不到的内存，再等它休眠。
+    #[cfg(feature = "chromium")]
+    fn trim(&mut self) {
+        let waited = |s: &Status| s.left.is_some_and(|t| t.elapsed() >= Self::scaled(EVERY));
+        for (id, view) in self.views.iter().filter(|(id, _)| self.config.selected != Some(**id)) {
+            let Some(s) = self.status.get_mut(id) else { continue };
+            if !s.trimmed && !s.loading && waited(s) { view.trim(); s.trimmed = true }
+        }
+    }
+
+    /// 窗口关了一阵，邮箱也都休眠了。Chromium 本身还占着不少内存，又不能单独关掉，所以整个退出。
+    /// 有草稿、下载或弹窗的邮箱不会休眠，也就不会退出；设置页开着时也不退，免得填到一半的内容没了。
+    #[cfg(feature = "chromium")]
+    fn finished(&self) -> bool {
+        self.hidden && !self.covered && self.views.is_empty() && self.away.is_some_and(|t| t.elapsed() >= Self::scaled(SOON))
     }
 
     /// 窗口关闭后留在后台，正在看的邮箱也可以休眠。
@@ -744,7 +804,7 @@ impl App {
     fn show(&mut self, id: Option<Uuid>) -> Result<(), String> {
         let item = id.and_then(|id| self.item(id)).cloned();
         let next = item.as_ref().map(|m| m.id);
-        if let Some(s) = self.config.selected.filter(|old| Some(*old) != next).and_then(|old| self.status.get_mut(&old)) { s.left = Some(Instant::now()); s.asked.set(None) }
+        if let Some(s) = self.config.selected.filter(|old| Some(*old) != next).and_then(|old| self.status.get_mut(&old)) { s.left = Some(Instant::now()); s.asked.set(None); s.trimmed = false }
         self.config.selected = next;
         self.covered = false;
         self.save();
@@ -779,7 +839,7 @@ impl App {
         let bounced = s.handed_off.as_ref().is_some_and(|(t, to)| *to == site && t.elapsed() < HANDOFF_GAP)
             && s.returned.is_none_or(|t| t.elapsed() < BOUNCE);
         // 从邮箱里跳去别的网站才转交。登录途中经过的学校登录页必须留下，否则登录无法完成。
-        if now == Place::Elsewhere && s.place == Some(Place::Mail) && !signing_in && !bounced {
+        if now == Place::Elsewhere && s.place == Some(Place::Mail) && !signing_in && !bounced && !looks_like_sign_in(url) {
             (s.handed_off, s.returned) = (Some((Instant::now(), site)), None);
             open_outside(url);
             if let Some(view) = self.views.get(&id) {
@@ -824,7 +884,11 @@ impl App {
             let gone = |p: PathBuf| !p.exists() || fs::remove_dir_all(p).is_ok();
             let clean = gone(self.profile_dir(id));
             #[cfg(target_os = "macos")]
-            if clean {
+            if cfg!(feature = "chromium") {
+                // 打开过的要到退出后才会放手，下次启动时再删。
+                #[cfg(feature = "chromium")]
+                if clean && !self.opened.contains(&id) && gone(chromium::profile(&self.dir, id)) { self.config.pending_delete.retain(|x| *x != id); }
+            } else if clean {
                 use wry::WebViewExtDarwin;
                 let proxy = self.proxy.clone();
                 WebView::remove_data_store(id.as_bytes(), move |r| if r.is_ok() { let _ = proxy.send_event(Msg::Purged(id)); });
@@ -915,11 +979,18 @@ impl App {
             // 在界面里或正在看的网页里运行一段脚本，并记下结果。
             #[cfg(debug_assertions)]
             "ui" | "page" => {
-                let view = if name == "ui" { self.ui.as_ref() } else { self.config.selected.and_then(|id| self.views.get(&id)) };
-                if let Some(view) = view { let _ = view.evaluate_script_with_callback(arg.as_str().unwrap_or(""), |answer| println!("JS {answer}")); }
+                let script = arg.as_str().unwrap_or("");
+                let print = |answer| println!("JS {answer}");
+                if name == "ui" { if let Some(ui) = &self.ui { let _ = ui.evaluate_script_with_callback(script, print); } }
+                else if let Some(page) = self.config.selected.and_then(|id| self.views.get(&id)) { let _ = page.evaluate_script_with_callback(script, print); }
             }
             #[cfg(debug_assertions)]
-            "windows" => println!("JS {}", self.popups.count() + 1),
+            "windows" => {
+                let popups = self.popups.count();
+                #[cfg(feature = "chromium")]
+                let popups = popups + self.views.values().map(Page::popup_count).sum::<usize>();
+                println!("JS {}", popups + 1);
+            }
             #[cfg(debug_assertions)]
             "unused" => self.unused = Some(Instant::now()),
             #[cfg(debug_assertions)]
@@ -954,6 +1025,14 @@ impl App {
             "drag" => { let _ = self.window.drag_window(); }
             "zoom" => self.window.set_maximized(!self.window.is_maximized()),
             "browser" => self.open_in_browser()?,
+            // 软件里登录不了时，把这个邮箱改成用单独的浏览器窗口打开。
+            "useBrowser" => {
+                let Some(item) = self.current().cloned() else { return Ok(()) };
+                self.open_in_browser()?;
+                if let Some(m) = self.config.items.iter_mut().find(|m| m.id == item.id) { m.mode = "browser".into() }
+                self.close_view(item.id);
+                self.select(Some(item.id))?;
+            }
             "back" | "reload" | "home" => {
                 let Some(item) = self.current().cloned() else { return Ok(()) };
                 let failed = self.status.get(&item.id).is_some_and(|s| s.failed);
@@ -1069,6 +1148,9 @@ impl App {
             #[cfg(target_os = "macos")]
             Msg::Native(view, notice) => match notice {
                 mac::Notice::Closed => { self.popups.close_view(view); self.doze(); return }
+                #[cfg(feature = "chromium")]
+                mac::Notice::Failed => return,
+                #[cfg(not(feature = "chromium"))]
                 mac::Notice::Failed => match self.views.iter().find(|(_, v)| mac::address(v) == view).map(|(id, _)| *id) {
                     Some(id) => note = self.fail(id, "offline"),
                     None => return,
@@ -1170,12 +1252,16 @@ fn main() {
     let home = PathBuf::from(std::env::var_os("HOME").expect("缺少 HOME"));
     #[cfg(target_os = "macos")]
     // 沿用改名前的目录，保留已有邮箱。
-    let dir = home.join("Library/Application Support/MailShelf");
+    // Chromium 版沿用试验时的资料夹名，改了就要重新登录。
+    let dir = home.join("Library/Application Support").join(if cfg!(feature = "chromium") { "Maildown CEF" } else { "MailShelf" });
     #[cfg(not(target_os = "macos"))]
     let dir = home.join("maildown-data");
     fs::create_dir_all(&dir).expect("无法创建数据目录");
     #[cfg(unix)]
     { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)); }
+    // Chromium 只认真实路径，不认经过替身的。
+    #[cfg(feature = "chromium")]
+    let dir = dir.canonicalize().unwrap_or(dir);
     let (storage, config): (_, Config) = Storage::load(&dir);
 
     let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
@@ -1207,6 +1293,8 @@ fn main() {
         muda::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: muda::MenuEvent| { let _ = proxy.send_event(Msg::Menu(e.id.0.clone())); })));
     }
 
+    #[cfg(feature = "chromium")]
+    let mut engine = Some(chromium::Chromium::start(&dir).expect("无法启动 Chromium"));
     let agent = user_agent();
     let popups = Popups::new((*event_loop).clone(), proxy.clone(), agent.clone());
     let mut app = App {
@@ -1255,7 +1343,11 @@ fn main() {
                 let error = app.select(first).err();
                 app.push(error, None);
             }
-            Event::UserEvent(msg) => app.handle(msg),
+            Event::UserEvent(msg) => {
+                app.handle(msg);
+                #[cfg(feature = "chromium")]
+                if app.finished() { *flow = ControlFlow::Exit }
+            }
             #[cfg(target_os = "macos")]
             Event::Reopen { .. } => {
                 let error = app.reveal();
@@ -1270,7 +1362,16 @@ fn main() {
                 // Mac 习惯：关窗口只是隐藏，Command + Q 才退出。
                 if cfg!(target_os = "macos") { app.hide() } else { *flow = ControlFlow::Exit }
             }
-            Event::LoopDestroyed => app.remember_size(),
+            Event::LoopDestroyed => {
+                app.remember_size();
+                #[cfg(feature = "chromium")]
+                {
+                    // 先收起窗口，再慢慢收尾，免得看到转圈。
+                    app.window.set_visible(false);
+                    for (_, page) in app.views.drain() { page.close() }
+                    if let Some(engine) = engine.take() { engine.stop() }
+                }
+            }
             _ => {}
         }
     });
