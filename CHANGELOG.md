@@ -15,6 +15,9 @@ Only a maintainer decides when to make a release; until then, entries stay under
 ## Unreleased
 
 ### Changed
+- Quitting asks first when a mailbox has an unfinished message or a download in progress ([#5](https://github.com/ningzhanglab/Maildown/pull/5)).
+- The sidebar can be resized by dragging its right edge ([#5](https://github.com/ningzhanglab/Maildown/pull/5)).
+- Mailboxes with the same name show their badge in the open sidebar too, and the selected one stands out more ([#5](https://github.com/ningzhanglab/Maildown/pull/5)).
 - New app icon ([#3](https://github.com/ningzhanglab/Maildown/pull/3)).
 - At most two mailboxes normally stay awake, and forgotten sign-in and failed pages are released too ([#3](https://github.com/ningzhanglab/Maildown/pull/3)).
 

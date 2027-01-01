@@ -2,7 +2,7 @@ const $ = (id) => document.getElementById(id)
 const COLORS = ['#5b7f9c', '#b0665c', '#6b8f71', '#b08d4f', '#85719b', '#7c8288']
 const TEXT = {
   zh: {
-    add: '添加邮箱', back: '后退', reload: '刷新', settings: '邮箱设置', collapse: '收起侧边栏', expand: '展开侧边栏', mailboxes: '邮箱',
+    add: '添加邮箱', back: '后退', reload: '刷新', settings: '邮箱设置', collapse: '收起侧边栏', expand: '展开侧边栏', mailboxes: '邮箱', resize: '拖动调整宽度，双击恢复默认',
     kind: '类型', work: '工作 Outlook', outlook: '个人 Outlook', custom: '其他', url: '网址', name: '名称', group: '分类', color: '标记色', order: '顺序', badge: '角标', badgeHint: '收起侧边栏时显示在图标右下角，最多两个字。留空时，图标相同的邮箱会自动标记。',
     rare: '不常用', rareHint: '移到侧边栏底部，切走后马上休眠，节省内存。',
     chrome: '改用单独的浏览器窗口', chromeHint: '软件里登录不了时再勾选，用 Chrome、Edge 或 Brave 打开。',
@@ -17,11 +17,12 @@ const TEXT = {
     downloaded: '已存到“下载”：', downloadFailed: '下载没有完成，请重试：', offline: '没有连上，请检查网络。', slow: '页面载入很慢，可以点刷新重试。',
     settingsLocked: '设置文件读不出来，这次的改动不会保存。原文件没有动，请重新打开软件再试。', settingsRestored: '设置文件坏了或不见了，已恢复上一份备份。', settingsLost: '设置文件坏了，也没有备份。坏文件已另存，需要重新添加邮箱。',
     saveFailed: '没有保存成功，请检查磁盘空间。', cleaning: '正在清除已删除邮箱的登录数据，会自动重试。', cleaningBrowser: '请关掉已删除邮箱的浏览器窗口，之后才能清除登录数据。', cleaned: '登录数据已清除。',
+    quitTitle: '还有没写完的内容', quitText: (names) => `${names}里可能有没写完的邮件，或正在下载的文件。现在退出可能会丢失。`, stay: '返回查看', quitAnyway: '仍然退出',
     site: '当前网站', renameName: '双击重命名', renameGroup: '重命名分类',
     preset: { work: ['工作 Outlook', '工作'], outlook: ['个人 Outlook', '个人'], gmail: ['个人 Gmail', '个人'], custom: ['', '个人'] }, groups: {},
   },
   en: {
-    add: 'Add mailbox', back: 'Back', reload: 'Reload', settings: 'Mailbox settings', collapse: 'Collapse sidebar', expand: 'Expand sidebar', mailboxes: 'Mailboxes',
+    add: 'Add mailbox', back: 'Back', reload: 'Reload', settings: 'Mailbox settings', collapse: 'Collapse sidebar', expand: 'Expand sidebar', mailboxes: 'Mailboxes', resize: 'Drag to resize, double-click to reset',
     kind: 'Type', work: 'Work Outlook', outlook: 'Personal Outlook', custom: 'Other', url: 'Address', name: 'Name', group: 'Group', color: 'Marker', order: 'Order', badge: 'Badge', badgeHint: 'Shown on the icon when the sidebar is collapsed, up to 2 characters. Leave empty to mark only mailboxes with the same icon.',
     rare: 'Rarely used', rareHint: 'Moves to the bottom of the sidebar and sleeps when you switch away.',
     chrome: 'Use a separate browser window', chromeHint: 'If you can’t sign in here. Opens Chrome, Edge or Brave.',
@@ -36,6 +37,7 @@ const TEXT = {
     downloaded: 'Saved to Downloads: ', downloadFailed: 'Download didn’t finish. Try again: ', offline: 'Couldn’t connect. Check your network.', slow: 'This page is slow to load. You can try Reload.',
     settingsLocked: 'The settings file can’t be read, so changes won’t be saved. The file was left as is. Reopen Maildown to try again.', settingsRestored: 'The settings file was damaged or missing. The last backup was restored.', settingsLost: 'The settings file is damaged and there is no backup. A copy was kept. Add your mailboxes again.',
     saveFailed: 'Your change wasn’t saved. Check your disk space.', cleaning: 'Clearing sign-in data of the deleted mailbox. This retries by itself.', cleaningBrowser: 'Close the deleted mailbox’s browser window so its sign-in data can be cleared.', cleaned: 'Sign-in data cleared.',
+    quitTitle: 'You have unfinished work', quitText: (names) => `${names} may have an unfinished message or a download in progress. Quitting now could lose it.`, stay: 'Go back', quitAnyway: 'Quit anyway',
     site: 'Current site', renameName: 'Double-click to rename', renameGroup: 'Rename group',
     preset: { work: ['Work Outlook', 'Work'], outlook: ['Personal Outlook', 'Personal'], gmail: ['Personal Gmail', 'Personal'], custom: ['', 'Personal'] },
     groups: { 工作: 'Work', 个人: 'Personal', 学校: 'School', 其他: 'Other' },
@@ -55,6 +57,7 @@ const form = $('form')
 let state = { items: [], selected: null }
 let editing = null // 正在编辑的邮箱 id
 let touched = false
+let resizing = false // 正在拖动侧边栏边缘
 let moved = 0 // 设置里上移、下移了几步，保存时才生效
 let noteTimer
 let enterTimer
@@ -87,6 +90,7 @@ function showNote() {
 window.update = (next) => {
   // 主程序收起了表单（已保存，或用快捷键切换了邮箱），这里跟着收起。
   if (state.covered && !next.covered) form.hidden = true
+  if (next.quit) form.hidden = true // 退出前的提示优先
   state = next
   if (next.lang !== lang) { lang = next.lang; translate() }
   if (next.error && !form.hidden) $('error').textContent = t(next.error)
@@ -97,6 +101,7 @@ window.update = (next) => {
 
 function render() {
   document.body.classList.toggle('narrow', Boolean(state.collapsed))
+  if (!resizing) setWidth(state.width)
   if (!renaming && !pressed) renderList()
   tip($('collapse'), state.collapsed ? 'expand' : 'collapse')
   const item = current()
@@ -170,21 +175,26 @@ function initial(m) {
     const used = [...upper.filter((_, n) => !same[n].badge), ...taken]
     if (new Set(used).size === used.length) return upper[at]
   }
-  // 名称也分不开，就编号。
-  let number = at + 1
-  while (taken.includes(String(number))) number += same.length
-  return String(number)
+  // 名称也分不开，就按顺序用字母。不用数字，免得看成未读数。
+  const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].filter((l) => !taken.includes(l))
+  return letters[at] ?? String(at + 1)
+}
+// 展开时名称就能分清，只有重名的才需要标记。
+function twin(m) {
+  const name = (x) => x.name.trim().toLowerCase()
+  return state.items.some((x) => x.id !== m.id && name(x) === name(m)) ? initial(m) : ''
 }
 function row(m) {
   const mark = el('span', { className: 'mark' }, el('i'))
   // 网站自己的图标；取不到时只显示色点。
   if (m.icon != null) mark.prepend(el('img', { src: `/icon/${m.id}?${m.icon}`, alt: '', draggable: false, onerror: (e) => e.target.replaceWith(el('i')) }))
-  // 展开时有名称，不需要再标记。
   const letter = state.collapsed ? initial(m) : ''
   if (m.icon != null && !letter) mark.lastChild.remove()
   if (letter) { mark.lastChild.textContent = letter; mark.classList.add('lettered') }
+  const tag = state.collapsed ? '' : twin(m)
   const title = state.collapsed ? m.name : `${m.name}\n${t('renameName')}`
-  const b = el('button', { className: m.loading ? 'box loading' : 'box', title, ariaLabel: m.name }, mark, el('span', { className: 'name', textContent: m.name }))
+  const b = el('button', { className: m.loading ? 'box loading' : 'box', title, ariaLabel: tag ? `${m.name} ${tag}` : m.name }, mark, el('span', { className: 'name', textContent: m.name }))
+  if (tag) b.append(el('span', { className: 'tag', textContent: tag }))
   b.style.setProperty('--c', m.color)
   b.dataset.id = m.id
   b.setAttribute('aria-current', String(m.id === state.selected))
@@ -225,7 +235,18 @@ function rename(node, value, max, save) {
   box.focus()
   box.select()
 }
+// 退出前发现没写完的内容。
+function quitPanel() {
+  const names = state.items.filter((m) => state.quit.includes(m.id)).map((m) => [m.name, twin(m)].filter(Boolean).join(' '))
+  const list = lang === 'zh' ? names.map((n) => `“${n}”`).join('、') : new Intl.ListFormat('en').format(names)
+  const stay = el('button', { className: 'primary', textContent: t('stay'), onclick: () => send('stay') })
+  const shown = $('panel').querySelector('.choice')
+  $('panel').replaceChildren(el('h1', { textContent: t('quitTitle') }), el('p', { textContent: t('quitText')(list) }),
+    el('div', { className: 'choice' }, stay, el('button', { textContent: t('quitAnyway'), onclick: () => send('quitAnyway') })))
+  if (!shown) stay.focus({ focusVisible: false })
+}
 function panel(item) {
+  if (state.quit) return quitPanel()
   const icon = item?.icon != null ? [el('img', { src: `/icon/${item.id}?${item.icon}`, alt: '', draggable: false, onerror: (e) => e.target.remove() })]
     : item ? [] : [el('img', { className: 'app', src: '/app-icon.png', alt: '', draggable: false })]
   const show = (title, text, label, fn) => $('panel').replaceChildren(...icon, el('h1', { textContent: title }), el('p', { textContent: text }), el('button', { className: 'primary', textContent: label, onclick: fn }))
@@ -298,7 +319,11 @@ form.addEventListener('submit', (e) => {
   const data = { type: v('type'), url: v('url'), name: v('name'), group: v('group'), color: v('color'), badge: short(v('badge')), rare: input('rare').checked, mode: input('browser').checked ? 'browser' : 'inside' }
   send(editing ? 'update' : 'add', editing ? { id: editing, by: moved, ...data } : data)
 })
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !form.hidden && !e.isComposing) closeForm() })
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || e.isComposing) return
+  if (state.quit) send('stay')
+  else if (!form.hidden) closeForm()
+})
 for (const list of ['list', 'rareList']) $(list).addEventListener('mousedown', () => { pressed = true })
 $('rareToggle').onclick = () => send('rareOpen', !state.rareOpen)
 window.addEventListener('mouseup', () => setTimeout(() => { if (pressed) { pressed = false; render() } }))
@@ -320,9 +345,34 @@ $('remove').onclick = () => {
 }
 document.querySelectorAll('[data-do]').forEach((b) => { b.onclick = () => send(b.dataset.do) })
 
+// 拖动侧边栏右边缘调整宽度。范围与主程序一致。
+function setWidth(w) { document.body.style.setProperty('--w', `${w}px`) }
+$('edge').onpointerdown = (e) => {
+  if (e.button !== 0) return
+  resizing = true
+  $('edge').setPointerCapture(e.pointerId)
+  // 按住的位置离边缘有一点距离，减掉它，免得一按就跳。
+  const gap = $('side').offsetWidth - e.clientX
+  let width = null
+  let frame = 0
+  $('edge').onpointermove = (move) => {
+    const next = Math.round(Math.min(320, Math.max(168, move.clientX + gap)))
+    if (next === width || (width === null && next === state.width)) return
+    width = next
+    frame ||= requestAnimationFrame(() => { frame = 0; setWidth(width); send('width', width) })
+  }
+  $('edge').onpointerup = $('edge').onpointercancel = () => {
+    $('edge').onpointermove = $('edge').onpointerup = $('edge').onpointercancel = null
+    cancelAnimationFrame(frame)
+    resizing = false
+    if (width !== null) { setWidth(width); send('width', width); send('widthDone') }
+  }
+}
+$('edge').ondblclick = () => { send('width'); send('widthDone') }
+
 // 左侧空白处可以拖动窗口，双击放大。
 $('side').addEventListener('mousedown', (e) => {
-  if (e.button !== 0 || e.target.closest('button')) return
+  if (e.button !== 0 || e.target.closest('button, #edge')) return
   send(e.detail === 2 ? 'zoom' : 'drag')
 })
 send('ready')

@@ -12,7 +12,7 @@ It is a focused browser, not a mail client: there is no combined inbox, search a
 
 - A separate sign-in for every mailbox
 - A sidebar with groups (Personal and Work by default) and each site's own icon
-- A collapsed sidebar with icons only, where you can give each mailbox its own badge
+- A collapsed sidebar with icons only, where you can give each mailbox its own badge; mailboxes with the same name show it in the open sidebar too
 - Rename a mailbox by double-clicking it, or a group by clicking its title
 - Links and jumps to other websites open in your default browser
 - Mailboxes marked as rarely used wait in a folded section at the bottom of the sidebar
@@ -37,6 +37,8 @@ scripts/build-mac.sh
 The app is written to `dist/Maildown.app`. **This script has not been run yet.** The builds used so far were made on Linux with `scripts/cross-build.sh`, whose header lists the tools it needs.
 
 The app is not notarized by Apple. If you copy it from another computer, macOS blocks the first launch; you can allow it in System Settings → Privacy & Security.
+
+Drag the right edge of the sidebar to change its width, or double-click the edge to reset it.
 
 ## Keyboard shortcuts
 
@@ -71,7 +73,7 @@ A sleeping mailbox loads again when you open it, which takes a few seconds. You 
 
 So at most two mailboxes normally stay awake: the current one and the one before it.
 
-A mailbox stays awake while it has an open message, unfinished text, a pop-up window or a download. Words left in a search box do not count. If you have used part of a page that Maildown cannot look into, such as another site's editor, the mailbox also stays awake. These checks have been tested with sample pages, not yet with the real Gmail and Outlook. Quitting the app does not check for drafts; there you rely on the website's own draft saving.
+A mailbox stays awake while it has an open message, unfinished text, a pop-up window or a download. Words left in a search box do not count. If you have used part of a page that Maildown cannot look into, such as another site's editor, the mailbox also stays awake. The maintainer has confirmed on a Mac that open messages in Gmail and Outlook stay put when you switch away. Before quitting, Maildown runs the same check and asks you first if something may be unfinished. It does not hold up logging out, restarting or shutting down; there you rely on the website's own draft saving.
 
 ## Privacy
 

@@ -43,6 +43,9 @@ PAGES = {
     "/two-links": """<title>Links</title><body style="margin:0">
         <a href="http://localhost:PORT/elsewhere" style="position:fixed;inset:0 0 50% 0">one</a>
         <a href="http://127.0.0.2:PORT/elsewhere" style="position:fixed;inset:50% 0 0 0">two</a>""",
+    "/frozen": "<title>Frozen</title><script>setTimeout(() => { while (true) {} }, 1000)</script>",
+    "/write": """<title>Write</title><body style="margin:0">
+        <div style="position:fixed;inset:0" onclick="open('/draft', '', 'width=500,height=400')">write</div>""",
     "/expired": """<title>Expired</title><script>setTimeout(() => { location = "http://localhost:PORT/school" }, 300)</script>""",
 }
 hits, output, failures = {}, [], []
@@ -438,6 +441,80 @@ for button, expected in ((866, [home["id"], searched["id"]]), (926, [searched["i
     click(button, 640)
     check("Save keeps a new order" if button == 926 else "Cancel leaves the order alone", order() == expected, config())
 stop(app)
+
+# Dragging the sidebar's edge. The pointer leaves the sidebar and passes over the mail page on the way.
+def drag(*xs):
+    window = main_window()
+    subprocess.run(["xdotool", "mousemove", "--window", window, str(xs[0]), "400", "mousedown", "1"], check=True)
+    for x in xs[1:]:
+        subprocess.run(["xdotool", "mousemove", "--window", window, str(x), "400"], check=True)
+        time.sleep(.15)
+    subprocess.run(["xdotool", "mouseup", "1"], check=True)
+    time.sleep(1)
+
+
+app = run(home)
+drag(197, 220, 250, 277)
+check("dragging the edge widens the sidebar", config()["sidebar"] == 280, config())
+drag(277, 500, 700)
+check("it stops at the widest", config()["sidebar"] == 320, config())
+stop(app)
+app = start()
+drag(317, 200, 60)
+check("the width is kept, and stops at the narrowest", config()["sidebar"] == 168, config())
+click(165, 400, times=2)
+check("double-clicking the edge resets it", config()["sidebar"] is None, config())
+stop(app)
+
+# Quitting.
+def quits(app, wait=5):
+    try:
+        app.wait(wait)
+        return True
+    except subprocess.TimeoutExpired:
+        return False
+
+
+def run_zh(*items):
+    (DATA / "mailboxes.json").write_text(json.dumps(dict(items=items, selected=items[0]["id"], pendingDelete=[], lang="zh")))
+    return start()
+
+
+app = run(home, searched)
+do(app, "select", searched["id"], 2)
+do(app, "quit", wait=0)
+check("with nothing unfinished, it quits at once", quits(app))
+
+drafted = mailbox("Drafted", "工作", "/draft")
+app = run_zh(home, drafted)
+do(app, "select", drafted["id"], 2)
+do(app, "select", home["id"])
+do(app, "quit", wait=0)
+check("with a draft in another mailbox, it asks first", not quits(app, 3))
+click(600, 431)
+check("Go back opens the mailbox with the draft", app.poll() is None and config()["selected"] == drafted["id"], config())
+do(app, "quit", wait=2)
+click(685, 431)
+check("Quit anyway quits", quits(app))
+
+app = run_zh(drafted)
+do(app, "hide")
+do(app, "quit", wait=2)
+click(685, 431)
+check("it also asks when the window was closed", "QUIT 1" in output[-3:] and quits(app), output[-3:])
+
+writing = mailbox("Writing", "工作", "/write")
+app = run(writing)
+click(600, 400)
+do(app, "quit", wait=0)
+check("a draft in its own window counts too", len(windows()) == 1 and not quits(app, 3), windows())
+stop(app)
+
+app = run(mailbox("Frozen", "工作", "/frozen"))
+do(app, "quit", wait=0)
+check("a page that does not answer counts as unfinished", not quits(app, 5) and output[-1] == "QUIT 1", output[-2:])
+app.kill()
+app.wait()
 
 # The settings file.
 app = run(home, searched)

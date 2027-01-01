@@ -1,6 +1,6 @@
 /* 灰阶取自软件图标；除邮箱自己的图标外，界面里没有别的颜色。 */
-:root{color-scheme:light dark;--side:#ebecee;--pane:#fbfbfb;--ink:#2b2e33;--soft:#686e75;--line:rgb(43 46 51/.1);--pick:rgb(43 46 51/.08);--hover:rgb(43 46 51/.045);--field:#fff;--button:#4d5258;--on:#fff;--thumb:#fff;--bad:#a2453b}
-@media(prefers-color-scheme:dark){:root{--side:#26282b;--pane:#1e2022;--ink:#e4e5e7;--soft:#9ca2a9;--line:rgb(255 255 255/.09);--pick:rgb(255 255 255/.1);--hover:rgb(255 255 255/.05);--field:#27292c;--button:#d5d8db;--on:#24272a;--thumb:#4a4e54;--bad:#e59a91}}
+:root{color-scheme:light dark;--side:#ebecee;--pane:#fbfbfb;--ink:#2b2e33;--soft:#686e75;--line:rgb(43 46 51/.1);--pick:rgb(43 46 51/.08);--chosen:rgb(43 46 51/.125);--graze:rgb(43 46 51/.035);--hover:rgb(43 46 51/.045);--field:#fff;--button:#4d5258;--on:#fff;--thumb:#fff;--bad:#a2453b}
+@media(prefers-color-scheme:dark){:root{--side:#26282b;--pane:#1e2022;--ink:#e4e5e7;--soft:#9ca2a9;--line:rgb(255 255 255/.09);--pick:rgb(255 255 255/.1);--chosen:rgb(255 255 255/.15);--graze:rgb(255 255 255/.04);--hover:rgb(255 255 255/.05);--field:#27292c;--button:#d5d8db;--on:#24272a;--thumb:#4a4e54;--bad:#e59a91}}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{display:flex;font:13px/1.5 -apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;color:var(--ink);background:var(--pane);-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none;cursor:default;overflow:hidden}
@@ -11,21 +11,25 @@ button{border:0;background:none;padding:0}
 svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
 
 /* 侧边栏 */
-aside{position:relative;width:200px;flex:none;background:var(--side);box-shadow:inset -1px 0 var(--line);display:flex;flex-direction:column;padding:56px 10px 10px}
+aside{position:relative;width:var(--w,200px);flex:none;background:var(--side);box-shadow:inset -1px 0 var(--line);display:flex;flex-direction:column;padding:56px 10px 10px}
 /* 与窗口左上角的三个按钮对齐 */
 .head{position:absolute;top:8px;right:8px;display:flex}
+#edge{position:absolute;top:0;right:0;bottom:0;width:6px;cursor:col-resize}
+#edge:hover,#edge:active{box-shadow:inset -2px 0 var(--chosen)}
+.narrow #edge{display:none}
 nav{flex:0 1 auto;min-height:0;overflow-y:auto}
 nav h2{font-size:11px;font-weight:500;color:var(--soft);margin:20px 9px 5px}
 nav h2:first-child{margin-top:0}
 nav h2 button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:3px}
 nav h2 button:hover{color:var(--ink)}
 .box{display:flex;align-items:center;gap:10px;width:100%;height:32px;margin-bottom:1px;padding:0 9px;border-radius:7px;text-align:left}
-.box:hover{background:var(--hover)}
-.box[aria-current=true]{background:var(--pick)}
+.box:hover{background:var(--graze)}
+.box[aria-current=true]{background:var(--chosen)}
 .mark{position:relative;width:17px;height:17px;flex:none;display:grid;place-items:center}
 .mark img{width:17px;height:17px;object-fit:contain;display:block}
 .mark i{width:8px;height:8px;border-radius:50%;background:var(--c)}
 .loading .mark{opacity:.4}
+.tag{flex:none;min-width:16px;height:16px;padding:0 4px;border-radius:8px;display:grid;place-items:center;color:#fff;background:color-mix(in srgb,var(--c) 78%,#000);font:600 10px/1 -apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif}
 .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rename{display:block;width:100%;height:32px;margin-bottom:1px;padding:0 9px;border:0;border-radius:7px;background:var(--field);box-shadow:inset 0 0 0 1px var(--soft);color:var(--ink);outline:0;-webkit-user-select:text;user-select:text}
 h2 .rename{width:calc(100% + 18px);height:24px;margin:-4px -9px}
@@ -52,7 +56,10 @@ main{flex:1;min-width:0;overflow-y:auto;display:grid;grid-template-columns:minma
 #panel img.app{width:64px;height:64px;margin:0 0 12px -6px}
 h1{font-size:17px;font-weight:600;line-height:1.4;margin:0}
 #panel p{margin:6px 0 20px;color:var(--soft);line-height:1.7;text-wrap:pretty}
-.primary,form footer button{height:28px;padding:0 14px;border-radius:7px}
+.choice{display:flex;gap:6px}
+.choice button:not(.primary){color:var(--soft)}
+.choice button:not(.primary):hover{background:var(--hover);color:var(--ink)}
+.primary,.choice button,form footer button{height:28px;padding:0 14px;border-radius:7px}
 .primary{background:var(--button);color:var(--on)}
 .primary:hover{background:color-mix(in srgb,var(--button) 88%,var(--ink))}
 form{display:grid;gap:14px}
@@ -89,7 +96,7 @@ form footer button:not(.primary):hover{background:var(--hover);color:var(--ink)}
 form footer #remove.sure{color:var(--bad)}
 
 /* 网页上方的域名栏 */
-#site{position:fixed;z-index:1;top:0;left:200px;right:0;height:32px;margin:0;padding:0 16px;display:flex;align-items:center;gap:8px;background:var(--side);box-shadow:inset 0 -1px var(--line);color:var(--soft);font-size:12px;white-space:nowrap;overflow:hidden}
+#site{position:fixed;z-index:1;top:0;left:var(--w,200px);right:0;height:32px;margin:0;padding:0 16px;display:flex;align-items:center;gap:8px;background:var(--side);box-shadow:inset 0 -1px var(--line);color:var(--soft);font-size:12px;white-space:nowrap;overflow:hidden}
 #site strong{color:var(--ink);font-weight:500}
 
 /* 收起的侧边栏 */

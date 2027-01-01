@@ -7,7 +7,7 @@ const cut = (from, to) => source.slice(source.indexOf(from), source.indexOf(to))
 const run = new Function('state', 'form', 'editing', `let moved = 0
   ${cut('function initial(m)', 'function row(m)')}
   ${cut('function arranged(', 'function shift(')}
-  return { initial, arranged }`)
+  return { initial, twin, arranged }`)
 const badges = (...names) => {
   const items = names.map((n, id) => ({ id, type: 'work', badge: '', ...(typeof n === 'string' ? { name: n } : n) }))
   return items.map(run({ items }, {}, null).initial)
@@ -16,10 +16,13 @@ const badges = (...names) => {
 assert.deepEqual(badges('School A'), [''])
 assert.deepEqual(badges('School A', 'School B'), ['A', 'B'])
 assert.deepEqual(badges('School A', 'School B', 'School Boston'), ['A', 'B', 'BO'])
-assert.deepEqual(badges('Work Outlook', 'Work Outlook'), ['1', '2'])
+assert.deepEqual(badges('Work Outlook', 'Work Outlook'), ['A', 'B'])
 assert.deepEqual(badges('学校本科', '学校研究生院'), ['本', '研'])
 assert.deepEqual(badges('UCLA', 'UC Berkeley'), ['L', 'B'])
-for (const names of [['Outlook', 'Outlook 2'], ['a', 'a', 'b'], [{ name: 'x', badge: '2' }, 'y', 'y'], [{ name: 'x', badge: 'B' }, 'School A', 'School B']]) {
+const tags = (...names) => { const items = names.map((name, id) => ({ id, name, type: 'gmail', badge: '' })); return items.map(run({ items }, {}, null).twin) }
+assert.deepEqual(tags('Gmail', 'gmail ', 'Work'), ['A', 'B', ''])
+assert.deepEqual(tags('Gmail', 'Work'), ['', ''])
+for (const names of [['Outlook', 'Outlook 2'], ['a', 'a', 'b'], [{ name: 'x', badge: 'B' }, 'y', 'y'], [{ name: 'x', badge: 'B' }, 'School A', 'School B']]) {
   const found = badges(...names)
   assert.equal(new Set(found).size, found.length, String(found))
 }
