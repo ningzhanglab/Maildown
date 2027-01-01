@@ -4,10 +4,11 @@
 mod mac;
 mod popup;
 mod sites;
+mod storage;
 
 use std::{
     cell::Cell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::PathBuf,
     process::Command,
@@ -18,6 +19,7 @@ use std::{
 
 use popup::{PopupEvent, Popups};
 use sites::{Place, host, place};
+use storage::Storage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tao::{
@@ -37,17 +39,21 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 const BAR: f64 = 32.0;
 /// 刚经过登录网站的这段时间内，跳到别处按登录处理。
 const LOGIN_GRACE: Duration = Duration::from_secs(10);
-/// 同一邮箱连续转交给浏览器的最短间隔，避免反复跳转时开出一堆标签页。
-const HANDOFF_GAP: Duration = Duration::from_secs(10);
-// 休眠规则。除了正在看的，最多再留一个最近看过的邮箱。
-/// 更早看过的邮箱；窗口关闭后则是全部邮箱。
+/// 转交给浏览器并退回邮箱后，网页在这么短的时间内又跳去同一个网站，是它自己在跳，不是你点的。
+const BOUNCE: Duration = Duration::from_millis(1500);
+/// 退回邮箱一直没载入完时，最多把后来的跳转算作自动跳转这么久。
+const HANDOFF_GAP: Duration = Duration::from_secs(30);
+// 休眠规则。除了正在看的，最多再留一个最近看过的邮箱，更早的马上休眠。
+/// 窗口关闭后的全部邮箱；登录被拒绝和没打开的页面。
 const SOON: Duration = Duration::from_secs(60);
 /// 最近看过的那一个，方便来回切换。
 const RECENT: Duration = Duration::from_secs(5 * 60);
 /// 正在看的邮箱，窗口却一直被完全挡住、最小化或锁屏。
 const AWAY: Duration = Duration::from_secs(10 * 60);
-/// 网页里有没写完的内容时不休眠。
-const UNFINISHED: &str = "(()=>{const busy=d=>[...d.querySelectorAll('[contenteditable=\"\"],[contenteditable=true],textarea,input[type=text],input:not([type])')].some(e=>(e.value??e.innerText??'').trim())||[...d.querySelectorAll('iframe')].some(f=>{try{return f.contentDocument&&busy(f.contentDocument)}catch{return false}});return busy(document)})()";
+/// 登录途中的页面。留得久一些：你可能正去别的邮箱找验证码。
+const SIGNING_IN: Duration = Duration::from_secs(15 * 60);
+const TOUCHED: &str = include_str!("page/touched.js");
+const UNFINISHED: &str = include_str!("page/unfinished.js");
 const CRASH_GAP: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -95,7 +101,10 @@ struct Status {
     site: Option<String>,
     /// 最近一次请求登录网站的时间。
     login_seen: Rc<Cell<Option<Instant>>>,
-    handed_off: Option<Instant>,
+    /// 最近一次转交给浏览器的时间和网站。
+    handed_off: Option<(Instant, String)>,
+    /// 转交后，邮箱页面重新载入完的时间。
+    returned: Option<Instant>,
     crashed: Option<Instant>,
     /// 网页被系统关掉了，下次显示时重新载入。
     stale: bool,
@@ -104,6 +113,15 @@ struct Status {
     downloads: u32,
     /// 休眠前所在的页面。
     resume: Option<String>,
+}
+
+impl Status {
+    /// 登录被拒绝或没打开，没有可保留的内容。
+    fn dead(&self) -> bool { self.failed || self.rejected }
+    /// 停在登录途中或别的网站。
+    fn elsewhere(&self) -> bool { !self.dead() && self.place.is_some_and(|p| p != Place::Mail) }
+    /// 还什么都没显示出来。
+    fn blank(&self) -> bool { self.loading && self.place.is_none() }
 }
 
 #[derive(Clone)]
@@ -141,6 +159,11 @@ struct App {
     views: HashMap<Uuid, WebView>,
     status: HashMap<Uuid, Status>,
     config: Config,
+    storage: Storage,
+    /// 本次打开过的邮箱。
+    opened: HashSet<Uuid>,
+    /// 已删除的邮箱还开着浏览器窗口，登录数据暂时清不掉。
+    browser_open: bool,
     dir: PathBuf,
     agent: String,
     system_zh: bool,
@@ -305,13 +328,7 @@ impl App {
     fn item(&self, id: Uuid) -> Option<&Mailbox> { self.config.items.iter().find(|m| m.id == id) }
     fn current(&self) -> Option<&Mailbox> { self.config.selected.and_then(|id| self.item(id)) }
 
-    fn save(&self) {
-        let file = self.dir.join("mailboxes.json");
-        let tmp = self.dir.join("mailboxes.json.tmp");
-        let done = serde_json::to_vec_pretty(&self.config).map_err(std::io::Error::from)
-            .and_then(|data| fs::write(&tmp, data)).and_then(|()| fs::rename(&tmp, &file));
-        if let Err(e) = done { eprintln!("保存失败：{e}") }
-    }
+    fn save(&self) { self.storage.save(&self.config) }
 
     fn attach(&self, builder: WebViewBuilder<'_>) -> wry::Result<WebView> {
         #[cfg(target_os = "linux")]
@@ -346,15 +363,25 @@ impl App {
 
     fn start_loading(&mut self, id: Uuid) {
         let s = self.status.entry(id).or_default();
-        s.loading = true;
-        s.failed = false;
-        s.rejected = false;
+        (s.loading, s.failed, s.rejected) = (true, false, false);
+        self.expect_page(id);
+    }
+
+    /// 开始计时。页面每有进展就重新计时，中途卡住也能发现。
+    fn expect_page(&mut self, id: Uuid) {
+        let s = self.status.entry(id).or_default();
         s.attempt += 1;
         let (attempt, proxy) = (s.attempt, self.proxy.clone());
         std::thread::spawn(move || {
-            std::thread::sleep(LOAD_TIMEOUT);
+            std::thread::sleep(Self::load_timeout());
             let _ = proxy.send_event(Msg::Timeout(id, attempt));
         });
+    }
+
+    fn load_timeout() -> Duration {
+        #[cfg(debug_assertions)]
+        if let Some(n) = std::env::var("MAILDOWN_TIMEOUT").ok().and_then(|n| n.parse().ok()) { return Duration::from_secs(n) }
+        LOAD_TIMEOUT
     }
 
     fn open_ui(&mut self) -> wry::Result<()> {
@@ -413,6 +440,7 @@ impl App {
         let builder = builder
             .with_url(&url)
             .with_user_agent(&self.agent)
+            .with_initialization_script_for_main_only(TOUCHED, false)
             .with_bounds(self.page_bounds(id))
             .with_back_forward_navigation_gestures(true)
             .with_hotkeys_zoom(true)
@@ -460,11 +488,23 @@ impl App {
         #[cfg(target_os = "macos")]
         mac::forget_pages(&view);
         self.views.insert(id, view);
+        self.opened.insert(id);
         self.start_loading(id);
         Ok(())
     }
 
-    fn close_view(&mut self, id: Uuid) { self.popups.close_all(id); self.views.remove(&id); self.status.remove(&id); }
+    fn close_view(&mut self, id: Uuid) {
+        self.popups.close_all(id);
+        if let Some(view) = self.views.remove(&id) { Self::end(view) }
+        self.status.remove(&id);
+    }
+
+    /// 关掉网页，立即释放内存。
+    fn end(view: WebView) {
+        #[cfg(target_os = "macos")]
+        mac::close(&view);
+        drop(view);
+    }
 
     /// 测试时把一分钟缩成几秒。
     fn scaled(limit: Duration) -> Duration {
@@ -490,29 +530,46 @@ impl App {
 
     fn can_sleep(&self, id: Uuid) -> bool {
         let Some(s) = self.status.get(&id) else { return false };
-        if s.place != Some(Place::Mail) || s.loading || s.downloads > 0 || self.popups.any(id) { return false }
-        let (since, limit) = if self.config.selected == Some(id) {
+        if s.downloads > 0 || self.popups.any(id) { return false }
+        // 载入到一半的先不动；什么都还没显示的，关掉没有损失。
+        if if s.loading { !s.blank() } else { s.place.is_none() && !s.dead() } { return false }
+        let (since, mut limit) = if self.config.selected == Some(id) {
             if self.covered { return false }
             (self.away, if self.hidden { SOON } else { AWAY })
         } else {
             let rare = |id: Uuid| self.item(id).is_some_and(|m| m.rare);
-            // 看一眼不常用的邮箱，不影响最近常用的那个。
-            let newer = |other: &Uuid| *other != id && !rare(*other) && self.config.selected != Some(*other) && self.status.get(other).is_some_and(|o| o.left > s.left);
-            let limit = if rare(id) || Self::pressed() { Duration::ZERO } else if self.hidden || self.views.keys().any(newer) { SOON } else { RECENT };
+            // 看一眼不常用的邮箱，或停在登录页的邮箱，不影响最近常用的那个。
+            let newer = |other: &Uuid| *other != id && !rare(*other) && self.config.selected != Some(*other)
+                && self.status.get(other).is_some_and(|o| o.left > s.left && !o.dead() && !o.elsewhere());
+            let limit = if rare(id) || Self::pressed() || self.views.keys().any(newer) { Duration::ZERO } else if self.hidden { SOON } else { RECENT };
             (s.left, limit)
         };
+        if s.dead() { limit = limit.min(SOON) }
+        if s.elsewhere() { limit = limit.max(SIGNING_IN) }
         since.is_some_and(|t| t.elapsed() >= Self::scaled(limit))
     }
 
-    /// 定时检查。先问网页有没有没写完的内容，没有才休眠；问不到答案就不动它。
-    fn tick(&mut self) {
-        self.look();
+    /// 让可以休眠的邮箱休眠。先问网页有没有没写完的内容；有、看不清或问不到，都不动它。
+    fn doze(&self) {
         for (&id, view) in self.views.iter().filter(|(id, _)| self.can_sleep(**id)) {
             let proxy = self.proxy.clone();
-            let _ = view.evaluate_script_with_callback(UNFINISHED, move |answer| {
-                if answer == "false" { let _ = proxy.send_event(Msg::Sleep(id)); }
+            let s = &self.status[&id];
+            // 登录页里填的账号不算没写完的内容。
+            if s.dead() || s.blank() || s.place == Some(Place::Login) { let _ = proxy.send_event(Msg::Sleep(id)); continue }
+            let script = if s.elsewhere() { format!("document.querySelector('input[type=password]') ? 'safe' : {UNFINISHED}") } else { UNFINISHED.to_owned() };
+            let _ = view.evaluate_script_with_callback(&script, move |answer| {
+                #[cfg(debug_assertions)]
+                println!("ASKED {id} {answer}");
+                if answer == "\"safe\"" { let _ = proxy.send_event(Msg::Sleep(id)); }
             });
         }
+    }
+
+    /// 定时检查。平时切换邮箱、关闭弹窗、下载完成时会马上检查，这里负责到时间的。
+    fn tick(&mut self) {
+        self.look();
+        self.doze();
+        if !self.config.pending_delete.is_empty() { self.purge() }
         // 窗口关着、邮箱都休眠了，界面也不必留着。界面要在网页下层，所以还有网页时不能重建。
         if self.hidden && !self.covered && self.views.is_empty() && self.ui.is_some() && self.away.is_some_and(|t| t.elapsed() >= Self::scaled(SOON)) {
             self.ui = None;
@@ -534,11 +591,12 @@ impl App {
     fn sleep(&mut self, id: Uuid) {
         if !self.can_sleep(id) { return }
         let Some(view) = self.views.remove(&id) else { return };
-        let url = view.url().ok();
-        #[cfg(target_os = "macos")]
-        mac::close(&view);
-        drop(view);
-        if let Some(s) = self.status.get_mut(&id) { (s.resume, s.place, s.stale) = (url, None, false) }
+        let Some(s) = self.status.get_mut(&id) else { return };
+        // 登录走到一半的网址不能接着用，从邮箱首页重新开始。
+        s.resume = view.url().ok().filter(|_| s.place == Some(Place::Mail) && !s.dead());
+        (s.place, s.site, s.stale, s.loading, s.failed, s.rejected) = (None, None, false, false, false, false);
+        s.attempt += 1;
+        Self::end(view);
         if self.config.selected == Some(id) && !self.hidden { self.watch.store(true, Ordering::Relaxed) }
         #[cfg(debug_assertions)]
         println!("SLEEP {id}");
@@ -565,13 +623,13 @@ impl App {
     }
 
     /// 没连上。已经有页面时保留原来的页面，只给提示。
-    fn fail(&mut self, id: Uuid) -> Option<Value> {
+    fn fail(&mut self, id: Uuid, why: &str) -> Option<Value> {
         #[cfg(debug_assertions)]
-        println!("FAIL {id}");
+        println!("FAIL {id} {why}");
         let s = self.status.get_mut(&id)?;
         s.loading = false;
         s.attempt += 1;
-        if s.place.is_some() { return (self.config.selected == Some(id)).then(|| json!(["offline", ""])) }
+        if s.place.is_some() { return (self.config.selected == Some(id)).then(|| json!([why, ""])) }
         s.failed = true;
         self.layout();
         None
@@ -601,6 +659,7 @@ impl App {
             if self.status.get(&item.id).is_some_and(|s| s.stale) { self.revive(item.id) }
             self.layout();
         } else { self.layout() }
+        self.doze();
         Ok(())
     }
 
@@ -620,11 +679,14 @@ impl App {
         let Some(s) = self.status.get_mut(&id) else { return true };
         if host(url).is_empty() { return true }
         let now = place(url, &home);
-        let recent = |t: Option<Instant>, gap| t.is_some_and(|t| t.elapsed() < gap);
+        let site = host(url);
+        let signing_in = s.login_seen.get().is_some_and(|t| t.elapsed() < LOGIN_GRACE);
+        // 登录过期时，邮箱会自己反复跳去学校的登录页。这种要留下，也免得开出一堆标签页。
+        let bounced = s.handed_off.as_ref().is_some_and(|(t, to)| *to == site && t.elapsed() < HANDOFF_GAP)
+            && s.returned.is_none_or(|t| t.elapsed() < BOUNCE);
         // 从邮箱里跳去别的网站才转交。登录途中经过的学校登录页必须留下，否则登录无法完成。
-        if now == Place::Elsewhere && s.place == Some(Place::Mail)
-            && !recent(s.login_seen.get(), LOGIN_GRACE) && !recent(s.handed_off, HANDOFF_GAP) {
-            s.handed_off = Some(Instant::now());
+        if now == Place::Elsewhere && s.place == Some(Place::Mail) && !signing_in && !bounced {
+            (s.handed_off, s.returned) = (Some((Instant::now(), site)), None);
             open_outside(url);
             if let Some(view) = self.views.get(&id) {
                 let _ = if view.can_go_back().unwrap_or(false) { view.go_back() } else { view.load_url(&home) };
@@ -655,10 +717,16 @@ impl App {
             .spawn().map(|_| ()).map_err(|_| "browserFailed".into())
     }
 
-    /// 清掉已删除邮箱的登录数据；这次没清成的，下次启动再试。
+    /// 清掉已删除邮箱的登录数据。没清成的会定时再试，直到系统确认清完。
     fn purge(&mut self) {
+        if self.storage.locked() { return }
+        let (before, was_open) = (self.config.pending_delete.len(), self.browser_open);
+        self.browser_open = false;
         for id in self.config.pending_delete.clone() {
             if self.item(id).is_some() { continue }
+            if browser_running(&self.profile_dir(id)) { self.browser_open = true; continue }
+            // 测试环境里，打开过的存储要到退出后才会放手。
+            if cfg!(not(target_os = "macos")) && self.opened.contains(&id) { continue }
             let gone = |p: PathBuf| !p.exists() || fs::remove_dir_all(p).is_ok();
             let clean = gone(self.profile_dir(id));
             #[cfg(target_os = "macos")]
@@ -670,7 +738,8 @@ impl App {
             #[cfg(not(target_os = "macos"))]
             if clean && gone(self.dir.join("stores").join(id.to_string())) { self.config.pending_delete.retain(|x| *x != id); }
         }
-        self.save();
+        if self.config.pending_delete.len() != before { self.save() }
+        if self.browser_open != was_open { self.push(None, None) }
     }
 
     fn move_by(&mut self, id: Uuid, step: i64) {
@@ -695,6 +764,8 @@ impl App {
 
     fn act(&mut self, name: &str, arg: &Value) -> Result<(), String> {
         let id = |v: &Value| v.as_str().and_then(|s| Uuid::parse_str(s).ok());
+        // 设置读不出来时，改了也存不下，不如直接说明。
+        if self.storage.locked() && ["add", "update", "remove", "move", "rename", "renameGroup"].contains(&name) { return Err("settingsLocked".into()) }
         match name {
             "add" => {
                 let item = clean(Uuid::new_v4(), arg)?;
@@ -706,6 +777,8 @@ impl App {
             "update" => {
                 let Some(target) = id(&arg["id"]) else { return Ok(()) };
                 let next = clean(target, arg)?;
+                let steps = arg["by"].as_i64().unwrap_or(0).clamp(-99, 99);
+                for _ in 0..steps.abs() { self.move_by(target, steps.signum()) }
                 let Some(old) = self.config.items.iter_mut().find(|m| m.id == target) else { return Ok(()) };
                 let changed = old.url != next.url || old.mode != next.mode;
                 *old = next;
@@ -715,14 +788,16 @@ impl App {
             "remove" => {
                 let Some(target) = id(arg) else { return Ok(()) };
                 let Some(at) = self.config.items.iter().position(|m| m.id == target) else { return Ok(()) };
-                // 正在使用的存储先清空内容，下次启动再整个移除；没打开过的可以直接移除。
-                let in_use = self.views.get(&target).map(|view| view.clear_all_browsing_data()).is_some();
+                // 先清空内容，再把存储整个移除。移除要等网页完全退出，没成会再试。
+                if let Some(Err(e)) = self.views.get(&target).map(|view| view.clear_all_browsing_data()) { eprintln!("清除登录数据：{e}") }
                 self.close_view(target);
                 self.config.items.remove(at);
                 self.drop_icon(target);
                 self.config.pending_delete.push(target);
                 let next = self.config.items.get(at).or(self.config.items.last()).map(|m| m.id);
-                if !in_use { self.purge() }
+                self.save();
+                self.storage.back_up();
+                self.purge();
                 self.select(next)?;
             }
             "move" => if let Some(target) = id(&arg["id"]) { self.move_by(target, arg["by"].as_i64().unwrap_or(1)) },
@@ -767,7 +842,7 @@ impl App {
             "back" | "reload" | "home" => {
                 let Some(item) = self.current().cloned() else { return Ok(()) };
                 let failed = self.status.get(&item.id).is_some_and(|s| s.failed);
-                let Some(view) = self.views.get(&item.id) else { return Ok(()) };
+                let Some(view) = self.views.get(&item.id) else { return if name == "back" { Ok(()) } else { self.show(Some(item.id)) } };
                 if name == "back" { let _ = view.go_back(); return Ok(()) }
                 let _ = if name == "reload" && !failed { view.reload() } else { view.load_url(&item.url) };
                 self.start_loading(item.id);
@@ -780,6 +855,9 @@ impl App {
 
     /// 把最新状态交给界面。
     fn push(&self, error: Option<String>, note: Option<Value>) {
+        let error = error.or_else(|| self.storage.take_failure().then(|| "saveFailed".into()));
+        let problem = self.storage.problem.map(|p| p.key())
+            .or((!self.config.pending_delete.is_empty()).then_some(if self.browser_open { "cleaningBrowser" } else { "cleaning" }));
         let items: Vec<Value> = self.config.items.iter().map(|m| {
             let s = self.status.get(&m.id);
             let mut v = serde_json::to_value(m).unwrap_or_default();
@@ -790,7 +868,7 @@ impl App {
             v["rejected"] = json!(s.is_some_and(|s| s.rejected));
             v
         }).collect();
-        let state = json!({ "items": items, "selected": self.config.selected, "covered": self.covered, "collapsed": self.config.collapsed, "rareOpen": self.config.rare_open, "lang": if self.zh() { "zh" } else { "en" }, "error": error, "note": note });
+        let state = json!({ "items": items, "selected": self.config.selected, "covered": self.covered, "collapsed": self.config.collapsed, "rareOpen": self.config.rare_open, "lang": if self.zh() { "zh" } else { "en" }, "error": error, "note": note, "problem": problem });
         if let Some(ui) = &self.ui { let _ = ui.evaluate_script(&format!("window.update&&update({state})")); }
     }
 
@@ -835,25 +913,33 @@ impl App {
                 let Some(s) = self.status.get_mut(&id) else { return };
                 let was_failed = s.failed;
                 s.failed = false;
-                if finished { s.loading = false }
-                s.attempt += 1;
                 s.rejected = host(&url) == "accounts.google.com" && url.contains("/rejected");
+                if finished {
+                    s.loading = false;
+                    s.attempt += 1;
+                    if s.place == Some(Place::Mail) {
+                        s.login_seen.set(None);
+                        s.returned.get_or_insert_with(Instant::now);
+                    }
+                }
+                let waiting = s.loading;
                 if was_failed { self.layout() }
-                if finished { self.ask_icon(id, &url) }
+                if waiting { self.expect_page(id) }
+                if finished { self.ask_icon(id, &url); self.doze() }
             }
             Msg::Timeout(id, attempt) => {
                 if !self.status.get(&id).is_some_and(|s| s.attempt == attempt && s.loading) { return }
-                note = self.fail(id);
+                note = self.fail(id, "slow");
             }
-            Msg::Failed(id) => note = self.fail(id),
-            Msg::Popup(window, event) => { self.popups.handle(window, event); return }
+            Msg::Failed(id) => note = self.fail(id, "offline"),
+            Msg::Popup(window, event) => { self.popups.handle(window, event); self.doze(); return }
             Msg::Tick => { self.tick(); return }
             Msg::Sleep(id) => { self.sleep(id); return }
             #[cfg(target_os = "macos")]
             Msg::Native(view, notice) => match notice {
-                mac::Notice::Closed => { self.popups.close_view(view); return }
+                mac::Notice::Closed => { self.popups.close_view(view); self.doze(); return }
                 mac::Notice::Failed => match self.views.iter().find(|(_, v)| mac::address(v) == view).map(|(id, _)| *id) {
-                    Some(id) => note = self.fail(id),
+                    Some(id) => note = self.fail(id, "offline"),
                     None => return,
                 },
             },
@@ -869,12 +955,18 @@ impl App {
             }
             Msg::Downloaded(id, name, ok) => {
                 if let Some(s) = self.status.get_mut(&id) { s.downloads = s.downloads.saturating_sub(1) }
+                self.doze();
                 note = Some(json!([if ok { "downloaded" } else { "downloadFailed" }, name]));
             }
             Msg::IconUrl(id, url) => { self.fetch_icon(id, url); return }
             Msg::Icon(id) => if self.item(id).is_some() { *self.icons.entry(id).or_default() += 1 } else { self.drop_icon(id) },
             #[cfg(target_os = "macos")]
-            Msg::Purged(id) => { self.config.pending_delete.retain(|x| *x != id); self.save(); return }
+            Msg::Purged(id) => {
+                if !self.config.pending_delete.contains(&id) { return }
+                self.config.pending_delete.retain(|x| *x != id);
+                self.save();
+                if self.config.pending_delete.is_empty() { note = Some(json!(["cleaned", ""])) }
+            }
             #[cfg(target_os = "macos")]
             Msg::Menu(name) => match name.parse::<usize>() {
                 Ok(n) => if let Some(id) = self.nth(n - 1) { error = self.select(Some(id)).err() },
@@ -889,14 +981,12 @@ impl App {
     }
 }
 
-fn load_config(dir: &std::path::Path) -> Config {
-    let file = dir.join("mailboxes.json");
-    let Ok(text) = fs::read_to_string(&file) else { return Config::default() };
-    serde_json::from_str(&text).unwrap_or_else(|_| {
-        // 读不懂就另存一份，绝不覆盖。
-        let _ = fs::rename(&file, dir.join(format!("mailboxes.broken-{}.json", Uuid::new_v4())));
-        Config::default()
-    })
+/// 这个浏览器资料夹是否还有浏览器在用。Chrome、Edge 和 Brave 运行时会留下写着进程号的锁。
+fn browser_running(profile: &std::path::Path) -> bool {
+    let Ok(lock) = fs::read_link(profile.join("SingletonLock")) else { return false };
+    let lock = lock.to_string_lossy();
+    let Some(pid) = lock.rsplit('-').next().filter(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) else { return false };
+    Command::new("/bin/kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().is_ok_and(|s| s.success())
 }
 
 #[cfg(target_os = "macos")]
@@ -946,7 +1036,7 @@ fn main() {
     fs::create_dir_all(&dir).expect("无法创建数据目录");
     #[cfg(unix)]
     { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)); }
-    let config = load_config(&dir);
+    let (storage, config): (_, Config) = Storage::load(&dir);
 
     let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -980,7 +1070,7 @@ fn main() {
     let agent = user_agent();
     let popups = Popups::new((*event_loop).clone(), proxy.clone(), agent.clone());
     let mut app = App {
-        window, proxy: proxy.clone(), ui: None, views: HashMap::new(), status: HashMap::new(), config, dir, agent, covered: false, notice: false,
+        window, proxy: proxy.clone(), ui: None, views: HashMap::new(), status: HashMap::new(), config, storage, opened: HashSet::new(), browser_open: false, dir, agent, covered: false, notice: false,
         system_zh: system_is_chinese(), popups, hidden: false, away: None, watch: Arc::default(),
         #[cfg(not(target_os = "macos"))]
         occluded: false,
@@ -1021,7 +1111,7 @@ fn main() {
             Event::NewEvents(StartCause::Init) => {
                 app.purge();
                 app.fetch_missing_icons();
-                let first = app.config.selected.or(app.config.items.first().map(|m| m.id));
+                let first = app.config.selected.filter(|id| app.item(*id).is_some()).or(app.config.items.first().map(|m| m.id));
                 let error = app.select(first).err();
                 app.push(error, None);
             }
@@ -1031,7 +1121,7 @@ fn main() {
                 let error = app.reveal();
                 app.push(error, None);
             }
-            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id != app.window.id() => app.popups.close(window_id),
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id != app.window.id() => { app.popups.close(window_id); app.doze() }
             Event::WindowEvent { window_id, event: WindowEvent::Focused(true), .. } if window_id == app.window.id() => app.look(),
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.layout(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {

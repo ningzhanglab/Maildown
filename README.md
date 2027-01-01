@@ -57,17 +57,21 @@ Each open mailbox is a full web page and can use several hundred MB. To free tha
 | Mailbox | Sleeps after |
 |---|---|
 | The one you viewed last | 5 minutes |
-| Ones you viewed earlier | 1 minute |
-| Ones marked as rarely used in mailbox settings, after you switch away | Up to 20 seconds |
+| Ones you viewed earlier | At once |
+| Ones marked as rarely used in mailbox settings, after you switch away | At once |
 | Any you are not viewing, when the Mac is short of memory | Up to 20 seconds |
 | The current one, after you close the window | 1 minute |
 | The current one, while the window is minimized or fully covered | 10 minutes |
+| One left on a sign-in page | 15 minutes, so you can fetch a code from another mailbox |
+| One that failed to load or was refused sign-in | 1 minute |
 
 Mailboxes you have not opened since launch are not loaded at all, and Maildown never checks for new mail in the background.
 
 A sleeping mailbox loads again when you open it, which takes a few seconds. You stay signed in.
 
-A mailbox stays awake while it has unfinished text, a pop-up window or a download. A message with only an attachment and no text is not noticed, and quitting the app does not check for drafts; in those cases you rely on the website's own draft saving.
+So at most two mailboxes normally stay awake: the current one and the one before it.
+
+A mailbox stays awake while it has an open message, unfinished text, a pop-up window or a download. Words left in a search box do not count. If you have used part of a page that Maildown cannot look into, such as another site's editor, the mailbox also stays awake. These checks have been tested with sample pages, not yet with the real Gmail and Outlook. Quitting the app does not check for drafts; there you rely on the website's own draft saving.
 
 ## Privacy
 
@@ -75,13 +79,13 @@ A mailbox stays awake while it has unfinished text, a pop-up window or a downloa
 - Sign-ins are kept on this Mac by the system's web engine, as in Safari, so anyone who can use your Mac account can open your mailboxes.
 - While you sign in, you may pass through other sites, such as your school's sign-in page. Those stay in the app, with the site's domain shown at the top; check it before typing a password.
 - Mail pages have no way to send commands to the app, and camera and microphone requests are refused.
-- Before a mailbox sleeps, Maildown checks whether its page has unfinished text. It learns only yes or no, not the text.
+- Before a mailbox sleeps, Maildown checks whether its page has unfinished text. It learns only yes, no or unclear, not the text.
 - There are no analytics. Apart from the pages you open, the app only downloads each site's icon.
-- Deleting a mailbox also removes its sign-in data from the Mac.
+- Deleting a mailbox also clears its sign-in data from the Mac. This can take a moment, and waits until you close the mailbox's own browser window if it has one. The sidebar shows a message until it is done.
 
 ## Limitations
 
-- Passkeys do not work inside the app, because Apple must first approve an app to use them on other websites. Google or a school may also refuse to sign in there. Use the Chrome option in those cases.
+- Passkeys do not work inside the app, because Apple must first approve an app to use them on other websites. Google or a school may also refuse to sign in there. Use the separate browser window in those cases.
 - Pop-up windows, such as a separate compose window, show the domain at the start of their title. Links to other sites open in the default browser.
 
 ## Repository structure
@@ -91,15 +95,20 @@ A mailbox stays awake while it has unfinished text, a pop-up window or a downloa
 | `src/main.rs` | The app: windows, mailboxes, storage and menus |
 | `src/popup.rs` | Windows opened by mail pages |
 | `src/mac.rs` | Mac-only parts: failed loads, pages that close themselves, window visibility and memory |
+| `src/storage.rs` | Reading, saving and backing up the settings file |
+| `src/page/` | Scripts that check a page for unfinished work |
 | `src/sites.rs` | Rules for which sites stay in the app |
 | `ui/` | The sidebar and forms (HTML, CSS, JavaScript), built into the app |
 | `mac/` | App metadata and icon (edit `icon.svg`, then run `scripts/make-icon.py`) |
 | `scripts/` | Build scripts; `cross/` is only for building on Linux |
 | `tests/smoke.py` | End-to-end test against a fake mailbox, run on Linux |
+| `tests/ui.mjs` | Checks of the badge and ordering rules |
 
 Maildown uses the web engine built into macOS through [wry](https://github.com/tauri-apps/wry) and [tao](https://github.com/tauri-apps/tao), which keeps the app at about 1 MB.
 
 The app was first called MailShelf. Its settings folder (`~/Library/Application Support/MailShelf`) and bundle identifier keep that name on purpose, because changing them would lose existing mailboxes and sign-ins.
+
+If the settings file is damaged, Maildown keeps a copy and restores the last backup (`mailboxes.backup.json`). If the file cannot be read, it is left as is and nothing is saved until you reopen the app.
 
 ## Contributing
 

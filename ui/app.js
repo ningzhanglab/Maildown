@@ -5,16 +5,18 @@ const TEXT = {
     add: '添加邮箱', back: '后退', reload: '刷新', settings: '邮箱设置', collapse: '收起侧边栏', expand: '展开侧边栏', mailboxes: '邮箱',
     kind: '类型', work: '工作 Outlook', outlook: '个人 Outlook', custom: '其他', url: '网址', name: '名称', group: '分类', color: '标记色', order: '顺序', badge: '角标', badgeHint: '收起侧边栏时显示在图标右下角，最多两个字。留空时，图标相同的邮箱会自动标记。',
     rare: '不常用', rareHint: '移到侧边栏底部，切走后马上休眠，节省内存。',
-    chrome: '改用 Chrome 打开', chromeHint: '软件里登录不了时再勾选，会打开单独的窗口。',
+    chrome: '改用单独的浏览器窗口', chromeHint: '软件里登录不了时再勾选，用 Chrome、Edge 或 Brave 打开。',
     save: '保存', addShort: '添加', cancel: '取消', up: '上移', down: '下移', remove: '删除', removeSure: '确认删除',
-    removeHint: '将移除这个邮箱，并清除本机的登录状态。邮件不受影响。',
+    removeHint: '将移除这个邮箱，随后清除它在本机的登录数据。邮件不受影响。',
     welcome: '添加你的邮箱', welcomeText: '每个邮箱打开的都是官方网页，各自独立登录。Maildown 不读取也不保存密码。',
-    chromeText: '这个邮箱在单独的 Chrome 窗口里打开。窗口已经打开时，按 Command + Tab 切换过去。', openWindow: '打开窗口',
+    chromeText: '这个邮箱在单独的浏览器窗口里打开。窗口已经打开时，按 Command + Tab 切换过去。', openWindow: '打开窗口',
     failed: '页面没有打开', failedText: '请检查网络，然后重新载入。', retry: '重新载入',
-    rejected: 'Google 不允许在这里登录。请在邮箱设置里改用 Chrome 打开。',
+    rejected: 'Google 不允许在这里登录。请在邮箱设置里改用单独的浏览器窗口。',
     needName: '请填写名称。', needUrl: '请填写完整网址，以 https:// 开头。', badUrl: '网址要以 https:// 开头，并且不能包含密码。',
     noBrowser: '没有找到 Chrome、Edge 或 Brave，请先安装其中一个。', browserFailed: '浏览器没有启动，请重试。', viewFailed: '页面无法创建，请重新打开软件。',
-    downloaded: '已存到“下载”：', downloadFailed: '下载没有完成，请重试：', offline: '没有连上，请检查网络。',
+    downloaded: '已存到“下载”：', downloadFailed: '下载没有完成，请重试：', offline: '没有连上，请检查网络。', slow: '页面载入很慢，可以点刷新重试。',
+    settingsLocked: '设置文件读不出来，这次的改动不会保存。原文件没有动，请重新打开软件再试。', settingsRestored: '设置文件坏了或不见了，已恢复上一份备份。', settingsLost: '设置文件坏了，也没有备份。坏文件已另存，需要重新添加邮箱。',
+    saveFailed: '没有保存成功，请检查磁盘空间。', cleaning: '正在清除已删除邮箱的登录数据，会自动重试。', cleaningBrowser: '请关掉已删除邮箱的浏览器窗口，之后才能清除登录数据。', cleaned: '登录数据已清除。',
     site: '当前网站', renameName: '双击重命名', renameGroup: '重命名分类',
     preset: { work: ['工作 Outlook', '工作'], outlook: ['个人 Outlook', '个人'], gmail: ['个人 Gmail', '个人'], custom: ['', '个人'] }, groups: {},
   },
@@ -22,16 +24,18 @@ const TEXT = {
     add: 'Add mailbox', back: 'Back', reload: 'Reload', settings: 'Mailbox settings', collapse: 'Collapse sidebar', expand: 'Expand sidebar', mailboxes: 'Mailboxes',
     kind: 'Type', work: 'Work Outlook', outlook: 'Personal Outlook', custom: 'Other', url: 'Address', name: 'Name', group: 'Group', color: 'Marker', order: 'Order', badge: 'Badge', badgeHint: 'Shown on the icon when the sidebar is collapsed, up to 2 characters. Leave empty to mark only mailboxes with the same icon.',
     rare: 'Rarely used', rareHint: 'Moves to the bottom of the sidebar and sleeps when you switch away.',
-    chrome: 'Open in Chrome instead', chromeHint: 'Use this if you can’t sign in here. Opens a separate window.',
+    chrome: 'Use a separate browser window', chromeHint: 'If you can’t sign in here. Opens Chrome, Edge or Brave.',
     save: 'Save', addShort: 'Add', cancel: 'Cancel', up: 'Move up', down: 'Move down', remove: 'Delete', removeSure: 'Confirm delete',
-    removeHint: 'This removes the mailbox and signs it out on this Mac. Your mail is not affected.',
+    removeHint: 'This removes the mailbox, then clears its sign-in data from this Mac. Your mail is not affected.',
     welcome: 'Add your mailboxes', welcomeText: 'Each mailbox opens its official website with its own sign-in. Maildown never reads or stores your password.',
-    chromeText: 'This mailbox opens in its own Chrome window. If it’s already open, press Command + Tab to switch to it.', openWindow: 'Open window',
+    chromeText: 'This mailbox opens in its own browser window. If it’s already open, press Command + Tab to switch to it.', openWindow: 'Open window',
     failed: 'The page didn’t open', failedText: 'Check your connection, then reload.', retry: 'Reload',
-    rejected: 'Google doesn’t allow signing in here. In mailbox settings, choose Open in Chrome instead.',
+    rejected: 'Google doesn’t allow signing in here. In mailbox settings, choose Use a separate browser window.',
     needName: 'Enter a name.', needUrl: 'Enter a full address starting with https://.', badUrl: 'The address must start with https:// and can’t contain a password.',
     noBrowser: 'Chrome, Edge or Brave wasn’t found. Install one of them first.', browserFailed: 'The browser didn’t start. Try again.', viewFailed: 'The page couldn’t be created. Reopen Maildown.',
-    downloaded: 'Saved to Downloads: ', downloadFailed: 'Download didn’t finish. Try again: ', offline: 'Couldn’t connect. Check your network.',
+    downloaded: 'Saved to Downloads: ', downloadFailed: 'Download didn’t finish. Try again: ', offline: 'Couldn’t connect. Check your network.', slow: 'This page is slow to load. You can try Reload.',
+    settingsLocked: 'The settings file can’t be read, so changes won’t be saved. The file was left as is. Reopen Maildown to try again.', settingsRestored: 'The settings file was damaged or missing. The last backup was restored.', settingsLost: 'The settings file is damaged and there is no backup. A copy was kept. Add your mailboxes again.',
+    saveFailed: 'Your change wasn’t saved. Check your disk space.', cleaning: 'Clearing sign-in data of the deleted mailbox. This retries by itself.', cleaningBrowser: 'Close the deleted mailbox’s browser window so its sign-in data can be cleared.', cleaned: 'Sign-in data cleared.',
     site: 'Current site', renameName: 'Double-click to rename', renameGroup: 'Rename group',
     preset: { work: ['Work Outlook', 'Work'], outlook: ['Personal Outlook', 'Personal'], gmail: ['Personal Gmail', 'Personal'], custom: ['', 'Personal'] },
     groups: { 工作: 'Work', 个人: 'Personal', 学校: 'School', 其他: 'Other' },
@@ -51,6 +55,7 @@ const form = $('form')
 let state = { items: [], selected: null }
 let editing = null // 正在编辑的邮箱 id
 let touched = false
+let moved = 0 // 设置里上移、下移了几步，保存时才生效
 let noteTimer
 let enterTimer
 let noteText = ''
@@ -72,7 +77,7 @@ function say(text) {
 }
 // 侧边栏展开时提示在左下角；收起时移到窗口底部，并请主程序让出位置。
 function showNote() {
-  const text = current()?.rejected ? t('rejected') : noteText
+  const text = current()?.rejected ? t('rejected') : noteText || (state.problem ? t(state.problem) : '')
   $('note').textContent = text
   const needed = Boolean(text && state.collapsed)
   if (needed !== noticeShown) { noticeShown = needed; send('notice', needed) }
@@ -105,10 +110,30 @@ function render() {
   showNote()
   panel(item)
 }
+// 设置里调整顺序时，侧边栏先显示调整后的样子。规则与主程序的 move_by 相同。
+function arranged(steps = moved) {
+  const items = [...state.items]
+  if (form.hidden || !editing) return items
+  for (let n = Math.abs(steps); n > 0; n--) {
+    const from = items.findIndex((m) => m.id === editing)
+    const near = (m) => m.rare === items[from].rare && (m.rare || m.group === items[from].group)
+    let to = from + Math.sign(steps)
+    while (items[to] && !near(items[to])) to += Math.sign(steps)
+    if (from < 0 || !items[to]) break
+    ;[items[from], items[to]] = [items[to], items[from]]
+  }
+  return items
+}
+function shift(by) {
+  const order = (steps) => arranged(steps).map((m) => m.id).join()
+  if (order(moved + by) !== order(moved)) moved += by
+  renderList()
+}
 function renderList() {
   const focused = document.activeElement?.dataset?.id
-  const usual = state.items.filter((m) => !m.rare)
-  const rare = state.items.filter((m) => m.rare)
+  const items = arranged()
+  const usual = items.filter((m) => !m.rare)
+  const rare = items.filter((m) => m.rare)
   const groups = [...new Set(usual.map((m) => m.group))]
   // 折叠时只留下正在看的那个。
   $('rare').hidden = !rare.length
@@ -125,7 +150,7 @@ function heading(g) {
 }
 // 按看到的字截取，一个表情算一个字。
 const short = (text) => [...new Intl.Segmenter().segment(text.trim())].slice(0, 2).map((s) => s.segment).join('')
-// 自己填的角标优先；否则图标相同的邮箱用名称里第一个不同的字区分。
+// 自己填的角标优先；否则图标相同的邮箱各给一个不重复的标记。
 function initial(m) {
   if (m.badge) return m.badge
   const same = state.items.filter((x) => x.type === m.type && (m.type !== 'custom' || x.url === m.url))
@@ -133,7 +158,22 @@ function initial(m) {
   const names = same.map((x) => [...x.name])
   let i = 0
   while (names.every((n) => i < n.length && n[i] === names[0][i])) i++
-  return ([...m.name][i] ?? [...m.name][0]).trim().toUpperCase() || String(same.indexOf(m) + 1)
+  // 先用第一个不同的字；有重复，再用不同的那个词的前两个字。
+  const words = same.map((x) => x.name.split(/\s+/).filter(Boolean))
+  const own = words.map((list) => list.filter((w) => !words.every((other) => other.includes(w))))
+  const one = names.map((n) => n.slice(i).find((c) => c.trim()) ?? n[0])
+  const two = own.map((list, n) => (list.length > 1 ? [...list[0]][0] + [...list.at(-1)][0] : [...(list[0] ?? names[n].join(''))].slice(0, 2).join('')))
+  const at = same.indexOf(m)
+  const taken = same.filter((x) => x.badge).map((x) => x.badge.toUpperCase())
+  for (const labels of [one, two]) {
+    const upper = labels.map((l) => l.toUpperCase())
+    const used = [...upper.filter((_, n) => !same[n].badge), ...taken]
+    if (new Set(used).size === used.length) return upper[at]
+  }
+  // 名称也分不开，就编号。
+  let number = at + 1
+  while (taken.includes(String(number))) number += same.length
+  return String(number)
 }
 function row(m) {
   const mark = el('span', { className: 'mark' }, el('i'))
@@ -205,7 +245,12 @@ const input = (name) => form.elements.namedItem(name)
 function syncType() {
   const type = input('type').value
   $('urlField').hidden = type !== 'custom'
-  if (!editing && !touched) [input('name').value, input('group').value] = t('preset')[type]
+  if (editing || touched) return
+  const [name, group] = t('preset')[type]
+  // 已有同名的，就带上编号，方便分清。
+  let number = 1
+  while (name && state.items.some((m) => m.name === (number > 1 ? `${name} ${number}` : name))) number++
+  ;[input('name').value, input('group').value] = [number > 1 ? `${name} ${number}` : name, group]
 }
 function formText() {
   $('formTitle').textContent = t(editing ? 'settings' : 'add')
@@ -215,6 +260,7 @@ function formText() {
 window.openForm = (item) => {
   editing = item?.id ?? null
   touched = false
+  moved = 0
   form.reset()
   $('error').textContent = ''
   $('remove').className = ''
@@ -239,7 +285,7 @@ window.openForm = (item) => {
   $('panel').hidden = true
   send('cover', true)
 }
-function closeForm() { form.hidden = true; send('cover', false) }
+function closeForm() { form.hidden = true; send('cover', false); render() }
 
 form.addEventListener('change', (e) => { if (e.target.name === 'type') syncType() })
 input('name').addEventListener('input', () => { touched = true })
@@ -250,7 +296,7 @@ form.addEventListener('submit', (e) => {
   $('error').textContent = ''
   const v = (n) => input(n).value
   const data = { type: v('type'), url: v('url'), name: v('name'), group: v('group'), color: v('color'), badge: short(v('badge')), rare: input('rare').checked, mode: input('browser').checked ? 'browser' : 'inside' }
-  send(editing ? 'update' : 'add', editing ? { id: editing, ...data } : data)
+  send(editing ? 'update' : 'add', editing ? { id: editing, by: moved, ...data } : data)
 })
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !form.hidden && !e.isComposing) closeForm() })
 for (const list of ['list', 'rareList']) $(list).addEventListener('mousedown', () => { pressed = true })
@@ -260,8 +306,8 @@ $('collapse').onclick = () => send('collapse')
 $('cancel').onclick = closeForm
 $('add').onclick = () => openForm()
 $('edit').onclick = () => openForm(current())
-$('up').onclick = () => send('move', { id: editing, by: -1 })
-$('down').onclick = () => send('move', { id: editing, by: 1 })
+$('up').onclick = () => shift(-1)
+$('down').onclick = () => shift(1)
 $('remove').onclick = () => {
   if ($('remove').className !== 'sure') {
     $('remove').className = 'sure'

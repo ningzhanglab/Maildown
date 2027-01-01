@@ -14,6 +14,15 @@ Only a maintainer decides when to make a release; until then, entries stay under
 
 ## Unreleased
 
+### Changed
+- At most two mailboxes normally stay awake, and forgotten sign-in and failed pages are released too (PRLINK).
+
+### Fixed
+- Open messages without text and editors inside other sites' frames now keep a mailbox awake; words in a search box no longer do (PRLINK).
+- A settings file that cannot be read is never overwritten, and a backup is kept (PRLINK).
+- Deleting a mailbox retries until its sign-in data is gone and shows when it is not (PRLINK).
+- Links to different sites clicked in a row all open in the default browser; pages that stall are reported; automatic badges are always distinct; Cancel also undoes reordering (PRLINK).
+
 ### Added
 - Mailboxes marked as rarely used move to a folded section at the bottom of the sidebar and sleep as soon as you switch away ([#2](https://github.com/ningzhanglab/Maildown/pull/2)).
 - MIT license ([#1](https://github.com/ningzhanglab/Maildown/pull/1)).
