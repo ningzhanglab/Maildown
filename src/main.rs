@@ -61,6 +61,10 @@ const LONG: Duration = Duration::from_secs(60 * 60);
 const UNUSED: Duration = Duration::from_secs(30 * 60);
 /// 多久检查一次。
 const EVERY: Duration = Duration::from_secs(10);
+/// 问过一次还不能休眠的网页，过这么久才再问。每次询问都会让网页短暂活动，费电。
+const ASK_AGAIN: Duration = Duration::from_secs(60);
+/// 刷新时，关掉旧网页后等这么久再打开，让旧的进程真正退出。马上打开会接着用旧进程，内存降不下来。
+const SETTLE: Duration = Duration::from_secs(2);
 const TOUCHED: &str = include_str!("page/touched.js");
 const UNFINISHED: &str = include_str!("page/unfinished.js");
 const CRASH_GAP: Duration = Duration::from_secs(30);
@@ -128,6 +132,8 @@ struct Status {
     left: Option<Instant>,
     /// 网页打开的时间。
     opened: Option<Instant>,
+    /// 上次问它有没有没写完的内容的时间。
+    asked: Cell<Option<Instant>>,
     downloads: u32,
     /// 休眠前所在的页面。
     resume: Option<String>,
@@ -140,6 +146,12 @@ impl Status {
     fn elsewhere(&self) -> bool { !self.dead() && self.place.is_some_and(|p| p != Place::Mail) }
     /// 还什么都没显示出来。
     fn blank(&self) -> bool { self.loading && self.place.is_none() }
+    /// 现在可不可以问。可以的话，同时记下这一次。
+    fn may_ask(&self) -> bool {
+        let may = self.asked.get().is_none_or(|t| t.elapsed() >= App::scaled(ASK_AGAIN));
+        if may { self.asked.set(Some(Instant::now())) }
+        may
+    }
     /// 关掉网页前要问它的话；没有可丢的内容时不必问。
     fn question(&self) -> Option<String> { if self.dead() || self.blank() { None } else { question(self.place) } }
 }
@@ -168,9 +180,12 @@ enum Msg {
     Popup(WindowId, PopupEvent),
     /// 定时检查哪些邮箱可以休眠。
     Tick,
+    /// 看看窗口是否重新可见。
+    Look,
     Sleep(Uuid),
     /// 重新打开正在看的邮箱，释放慢慢涨上去的内存。
     Refresh(Uuid),
+    Reopen(Uuid),
     #[cfg(target_os = "macos")]
     Native(usize, mac::Notice),
     /// 网页声明的图标地址。
@@ -596,6 +611,7 @@ impl App {
             let proxy = self.proxy.clone();
             let s = &self.status[&id];
             let Some(script) = s.question() else { let _ = proxy.send_event(Msg::Sleep(id)); continue };
+            if !s.may_ask() { continue }
             let _ = view.evaluate_script_with_callback(&script, move |answer| {
                 #[cfg(debug_assertions)]
                 println!("ASKED {id} {answer}");
@@ -651,6 +667,7 @@ impl App {
     fn freshen(&self) {
         let Some(id) = self.config.selected.filter(|id| self.can_refresh(*id)) else { return };
         let (Some(view), Some(script)) = (self.views.get(&id), self.status[&id].question()) else { return };
+        if !self.status[&id].may_ask() { return }
         let script = format!("(window.__maildownIdle?.() ?? 0) < {} ? 'active' : {script}", Self::scaled(UNUSED).as_millis());
         let proxy = self.proxy.clone();
         let _ = view.evaluate_script_with_callback(&script, move |answer| if answer == "\"safe\"" { let _ = proxy.send_event(Msg::Refresh(id)); });
@@ -723,7 +740,7 @@ impl App {
     fn show(&mut self, id: Option<Uuid>) -> Result<(), String> {
         let item = id.and_then(|id| self.item(id)).cloned();
         let next = item.as_ref().map(|m| m.id);
-        if let Some(s) = self.config.selected.filter(|old| Some(*old) != next).and_then(|old| self.status.get_mut(&old)) { s.left = Some(Instant::now()) }
+        if let Some(s) = self.config.selected.filter(|old| Some(*old) != next).and_then(|old| self.status.get_mut(&old)) { s.left = Some(Instant::now()); s.asked.set(None) }
         self.config.selected = next;
         self.covered = false;
         self.save();
@@ -1028,12 +1045,21 @@ impl App {
             Msg::Failed(id) => note = self.fail(id, "offline"),
             Msg::Popup(window, event) => { self.popups.handle(window, event); self.doze(); return }
             Msg::Tick => { self.tick(); return }
+            Msg::Look => { self.look(); return }
             Msg::Sleep(id) => { self.sleep(id); return }
             Msg::Refresh(id) => {
                 if !self.can_refresh(id) { return }
                 self.release(id);
                 #[cfg(debug_assertions)]
                 println!("REFRESH {id}");
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || { std::thread::sleep(SETTLE); let _ = proxy.send_event(Msg::Reopen(id)); });
+                return
+            }
+            Msg::Reopen(id) => {
+                // 这期间切走了、关了窗口或打开了设置，就等下次显示时再打开。
+                if self.config.selected != Some(id) || self.hidden || self.views.contains_key(&id) { return }
+                if self.covered { self.watch.store(true, Ordering::Relaxed); return }
                 error = self.show(Some(id)).err();
             }
             #[cfg(target_os = "macos")]
@@ -1207,8 +1233,8 @@ fn main() {
         loop {
             std::thread::sleep(Duration::from_secs(1));
             waited += 1;
-            let due = waited >= App::scaled(EVERY).as_secs() || watch.load(Ordering::Relaxed);
-            if due { waited = 0; if ticker.send_event(Msg::Tick).is_err() { return } }
+            let msg = if waited >= App::scaled(EVERY).as_secs() { waited = 0; Msg::Tick } else if watch.load(Ordering::Relaxed) { Msg::Look } else { continue };
+            if ticker.send_event(msg).is_err() { return }
         }
     });
 

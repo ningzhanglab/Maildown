@@ -134,6 +134,10 @@ def pages():
     return len(found)
 
 
+def pids():
+    return set(subprocess.run(["pgrep", "-f", "com.apple.WebKit.WebContent"], capture_output=True, text=True).stdout.split())
+
+
 def describe():
     """Age and memory of each web page process."""
     found = subprocess.run("ps -axo etime=,rss=,comm= | grep WebKit.WebContent | grep -v grep | awk '{print $1, int($2/1024) \"MB\"}'", shell=True, capture_output=True, text=True)
@@ -229,10 +233,11 @@ def sleeping():
     visits = len(hits["/a"])
     stop(app)
     app = start(a, MAILDOWN_MINUTE="0.1")
+    first = pids()
     time.sleep(5)
     do(app, "unused", wait=0)
     check("one left open for long is opened afresh", until(lambda: f"REFRESH {a['id']}" in output and len(hits["/a"]) == visits + 2, 15), (output[-3:], len(hits["/a"]) - visits))
-    check("without leaving a second web process", until(lambda: pages() <= before + 2, 20), describe())
+    check("the old web process really ends", until(lambda: len(pids() & first) <= 1, 15), (sorted(first), sorted(pids()), describe()))
     stop(app)
     left = until(lambda: pages() == before, 30)
 
