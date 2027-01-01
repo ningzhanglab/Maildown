@@ -95,6 +95,7 @@ function render() {
   const item = current()
   document.querySelectorAll('[data-do]').forEach((b) => { b.hidden = item?.mode !== 'inside' })
   $('edit').hidden = !item
+  $('add').hidden = !state.items.length // 首页已有同样的按钮
   $('panel').hidden = !form.hidden
   $('site').hidden = !item?.site || state.covered
   $('siteLabel').textContent = t('site')
@@ -135,7 +136,8 @@ function row(m) {
   b.style.setProperty('--c', m.color)
   b.dataset.id = m.id
   b.setAttribute('aria-current', String(m.id === state.selected))
-  if (m.unread) b.append(el('span', { className: 'count', textContent: m.unread > 999 ? '999+' : m.unread }))
+  const max = state.collapsed ? 99 : 9999
+  if (m.unread) b.append(el('span', { className: 'count', textContent: m.unread > max ? `${max}+` : m.unread }))
   b.onclick = (e) => {
     if (e.detail === 2 && !state.collapsed) return rename(b, m.name, 40, (name) => send('rename', { id: m.id, name }))
     if (e.detail > 1) return

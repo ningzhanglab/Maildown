@@ -3,16 +3,15 @@
 <head><meta charset="utf-8"><title>Maildown</title><link rel="stylesheet" href="style.css"></head>
 <body>
 <aside id="side">
-  <nav id="list" data-tip="mailboxes"></nav>
-  <p id="note" role="status"></p>
-  <div class="tools">
-    <button id="add" data-tip="add"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
-    <button id="collapse" data-tip="collapse"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.2 3v10"/></svg></button>
-    <span></span>
+  <div class="head">
     <button data-do="back" data-tip="back"><svg viewBox="0 0 16 16"><path d="M9.8 3.5 5.3 8l4.5 4.5"/></svg></button>
     <button data-do="reload" data-tip="reload"><svg viewBox="0 0 16 16"><path d="M12.9 9.2A5 5 0 1 1 12 5.1M12.6 2.6v2.9H9.7"/></svg></button>
-    <button id="edit" data-tip="settings"><svg viewBox="0 0 16 16"><path d="M2.5 5h5M11.5 5h2M2.5 11h2M8.5 11h5"/><circle cx="9.5" cy="5" r="1.8"/><circle cx="6.5" cy="11" r="1.8"/></svg></button>
+    <button id="collapse" data-tip="collapse"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.2 3v10"/></svg></button>
   </div>
+  <nav id="list" data-tip="mailboxes"></nav>
+  <button id="add" class="quiet" data-tip="add"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg><span data-t="add"></span></button>
+  <p id="note" role="status"></p>
+  <button id="edit" class="quiet" data-tip="settings"><svg viewBox="0 0 16 16"><path d="M2.5 5h5M11.5 5h2M2.5 11h2M8.5 11h5"/><circle cx="9.5" cy="5" r="1.8"/><circle cx="6.5" cy="11" r="1.8"/></svg><span data-t="settings"></span></button>
 </aside>
 <main>
   <p id="site" hidden><span id="siteLabel"></span> <strong id="siteHost"></strong></p>
