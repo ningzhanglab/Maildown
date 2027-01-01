@@ -651,7 +651,7 @@ impl App {
     fn look(&mut self) {
         if !self.visible() { self.away.get_or_insert_with(Instant::now); return }
         self.away = None;
-        if self.watch.swap(false, Ordering::Relaxed) && !self.covered {
+        if !self.covered && self.watch.swap(false, Ordering::Relaxed) {
             let error = self.show(self.config.selected).err();
             self.push(error, None);
         }

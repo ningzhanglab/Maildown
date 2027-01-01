@@ -416,6 +416,15 @@ time.sleep(5)
 check("a mailbox in use is not reloaded", len(hits["/a"]) == visits)
 do(app, "unused", wait=7)
 check("one left open for long is opened afresh", len(hits["/a"]) == visits + 1 and output.count(f"REFRESH {long_open['id']}") == 1, output[-3:])
+do(app, "unused", wait=0)
+for _ in range(80):
+    if output.count(f"REFRESH {long_open['id']}") == 2:
+        break
+    time.sleep(.1)
+do(app, "cover", True, 3)
+visits = len(hits["/a"])
+do(app, "cover", False, 3)
+check("closing the settings form brings it back", len(hits["/a"]) == visits + 1 and pages(app) == 2, (len(hits["/a"]) - visits, pages(app)))
 do(app, "select", drafted["id"], 8)
 do(app, "unused", wait=6)
 asked = output.count(f'ASKED {drafted["id"]} "busy"')
