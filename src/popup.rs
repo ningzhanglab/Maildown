@@ -13,7 +13,9 @@ use tao::{
     window::{Window, WindowBuilder, WindowId},
 };
 use uuid::Uuid;
-use wry::{NewWindowFeatures, NewWindowResponse, PageLoadEvent, PermissionResponse, WebView, WebViewBuilder};
+use wry::{NewWindowFeatures, NewWindowResponse, PageLoadEvent, WebView, WebViewBuilder};
+#[cfg(not(windows))]
+use wry::PermissionResponse;
 
 use crate::{
     LOGIN_GRACE, Msg, open_outside,
@@ -43,6 +45,7 @@ pub struct Popups {
     open: Rc<RefCell<HashMap<WindowId, Popup>>>,
     target: EventLoopWindowTarget<Msg>,
     proxy: EventLoopProxy<Msg>,
+    #[cfg_attr(windows, allow(dead_code))]
     agent: String,
 }
 
@@ -57,23 +60,40 @@ impl Popups {
     pub fn handler(&self, mailbox: Uuid, home: String, login_seen: LoginSeen) -> Handler {
         let popups = self.clone();
         Box::new(move |url, features| {
-            if !popup_stays(&url, &home) { open_outside(&url); return NewWindowResponse::Deny }
-            popups.create(mailbox, &home, &login_seen, features).unwrap_or_else(|e| { eprintln!("弹窗：{e}"); NewWindowResponse::Deny })
+            // 学校和公司的登录页自己弹出的窗口，例如二次验证，也要留下，否则登录无法完成。
+            #[cfg(windows)]
+            let from_sign_in = {
+                let opener = crate::win::address(&features.opener.webview);
+                !host(&opener).is_empty() && place(&opener, &home) != Place::Mail && (url.is_empty() || url == "about:blank" || url.starts_with("https:"))
+            };
+            #[cfg(not(windows))]
+            let from_sign_in = false;
+            if !from_sign_in && !popup_stays(&url, &home) { open_outside(&url); return NewWindowResponse::Deny }
+            popups.create(mailbox, &home, &login_seen, features, from_sign_in).unwrap_or_else(|e| { eprintln!("弹窗：{e}"); NewWindowResponse::Deny })
         })
     }
 
-    fn create(&self, mailbox: Uuid, home: &str, login_seen: &LoginSeen, features: NewWindowFeatures) -> Result<NewWindowResponse, Box<dyn std::error::Error>> {
+    fn create(&self, mailbox: Uuid, home: &str, login_seen: &LoginSeen, features: NewWindowFeatures, from_sign_in: bool) -> Result<NewWindowResponse, Box<dyn std::error::Error>> {
         let size = features.size.map_or(LogicalSize::new(900.0, 700.0), |s| LogicalSize::new(s.width.max(420.0), s.height.max(320.0)));
-        let window = WindowBuilder::new().with_title("Maildown").with_inner_size(size).build(&self.target)?;
+        let window = WindowBuilder::new().with_title("Maildown").with_inner_size(size);
+        #[cfg(windows)]
+        let window = window.with_window_icon(crate::win::icon());
+        let window = window.build(&self.target)?;
         let id = window.id();
         let send = |event: fn(String) -> PopupEvent| { let proxy = self.proxy.clone(); move |text: String| { let _ = proxy.send_event(Msg::Popup(id, event(text))); } };
         let (titled, arrived) = (send(PopupEvent::Title), send(PopupEvent::Arrived));
-        let (proxy, seen, base, blank) = (self.proxy.clone(), login_seen.clone(), home.to_owned(), Cell::new(true));
-        let builder = WebViewBuilder::new()
-            .with_user_agent(&self.agent)
+        let (proxy, seen, base, blank) = (self.proxy.clone(), login_seen.clone(), home.to_owned(), Cell::new(!from_sign_in));
+        #[cfg(windows)]
+        let builder = {
+            use {crate::win::Common, wry::WebViewBuilderExtWindows};
+            // 与打开它的网页用同一份登录数据。
+            WebViewBuilder::new().common().with_environment(features.opener.environment.clone()).with_profile_name(crate::win::profile_name(mailbox))
+        };
+        #[cfg(not(windows))]
+        let builder = WebViewBuilder::new().with_user_agent(&self.agent).with_permission_handler(|_| PermissionResponse::Deny);
+        let builder = builder
             .with_hotkeys_zoom(true)
             .with_devtools(false)
-            .with_permission_handler(|_| PermissionResponse::Deny)
             .with_navigation_handler(move |url| {
                 let web = url.starts_with("http:") || url.starts_with("https:");
                 if !web {
@@ -111,6 +131,15 @@ impl Popups {
             let (native, proxy) = (view.webview(), self.proxy.clone());
             // wry 在网页要求关闭时会先销毁它，所以监听销毁。
             native.connect_destroy(move |_| { let _ = proxy.send_event(Msg::Popup(id, PopupEvent::Close)); });
+            (view, NewWindowResponse::Create { webview: native })
+        };
+        #[cfg(windows)]
+        let (view, response) = {
+            use wry::WebViewExtWindows;
+            let view = builder.build(&window)?;
+            let proxy = self.proxy.clone();
+            crate::win::prepare_popup(&view, home, login_seen, move || { let _ = proxy.send_event(Msg::Popup(id, PopupEvent::Close)); })?;
+            let native = view.webview();
             (view, NewWindowResponse::Create { webview: native })
         };
         self.open.borrow_mut().insert(id, Popup {

@@ -117,3 +117,13 @@ form footer #remove.sure{color:var(--bad)}
 .narrow #rareToggle{width:40px}
 .narrow #site{left:76px}
 .narrow #note:not(:empty){position:fixed;z-index:1;left:76px;right:0;bottom:0;height:32px;margin:0;padding:0 16px;display:flex;align-items:center;background:var(--side);box-shadow:inset 0 1px var(--line);color:var(--ink)}
+
+/* Windows：有系统自带的标题栏，不用给三个圆点留位置 */
+.windows{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}
+.windows .tag,.windows .lettered i{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}
+.windows aside{padding-top:48px}
+.windows .head{left:8px}
+.windows #collapse{margin-left:auto}
+.windows.narrow aside{padding-top:78px}
+.windows.narrow .head{top:8px;left:24px;right:auto;flex-direction:column}
+.windows.narrow #collapse{margin-left:0}

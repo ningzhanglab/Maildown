@@ -1,5 +1,7 @@
 //! Maildown：用系统自带的网页内核，把多个邮箱的官方网页放进一个窗口。
 //! 邮箱网页没有任何通往本程序的接口；只有自带界面（shelf://）可以发指令。
+// Windows 上不另开黑色的命令行窗口。测试构建要用它输出结果。
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 #[cfg(feature = "chromium")]
 mod chromium;
 #[cfg(target_os = "macos")]
@@ -8,6 +10,8 @@ mod popup;
 mod sites;
 mod storage;
 mod updates;
+#[cfg(windows)]
+mod win;
 
 use std::{
     cell::Cell,
@@ -32,7 +36,7 @@ use tao::{
     window::{Theme, Window, WindowBuilder, WindowId},
 };
 use uuid::Uuid;
-#[cfg(not(feature = "chromium"))]
+#[cfg(not(any(feature = "chromium", windows)))]
 use wry::{PageLoadEvent, PermissionResponse};
 use wry::{NewWindowResponse, Rect, WebView, WebViewBuilder, http::Response};
 
@@ -42,6 +46,8 @@ const NARROWEST: f64 = 168.0;
 const WIDEST: f64 = 320.0;
 /// 收起后的宽度，刚好容下窗口左上角的三个按钮。
 const RAIL: f64 = 76.0;
+/// 界面只能用自带的脚本、样式和图片。
+const POLICY: &str = "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 /// 顶部域名栏和底部提示栏的高度，与 style.css 一致。
 const BAR: f64 = 32.0;
@@ -55,8 +61,8 @@ const HANDOFF_GAP: Duration = Duration::from_secs(30);
 /// 窗口关闭后的全部邮箱；登录被拒绝和没打开的页面。
 const SOON: Duration = Duration::from_secs(60);
 /// 刚切走的那一个稍等一下，点错了马上切回来时不必重新载入。
-/// Chromium 每个网页占得少些，可以多等一会儿。
-const RECENT: Duration = Duration::from_secs(if cfg!(feature = "chromium") { 60 } else { 10 });
+/// Chromium 每个网页占得少些，可以多等一会儿。Windows 自带的 WebView2 也是 Chromium。
+const RECENT: Duration = Duration::from_secs(if cfg!(any(feature = "chromium", windows)) { 60 } else { 10 });
 /// 正在看的邮箱，窗口却一直被完全挡住、最小化或锁屏。
 const AWAY: Duration = Duration::from_secs(10 * 60);
 /// 登录途中的页面。留得久一些：你可能正去别的邮箱找验证码。
@@ -128,6 +134,9 @@ struct Status {
     login_seen: Rc<Cell<Option<Instant>>>,
     /// 最近一次转交给浏览器的时间和网站。
     handed_off: Option<(Instant, String)>,
+    /// 正在后退回邮箱。只有 Windows 版用到。
+    #[cfg_attr(not(windows), allow(dead_code))]
+    returning: bool,
     /// 转交后，邮箱页面重新载入完的时间。
     returned: Option<Instant>,
     crashed: Option<Instant>,
@@ -178,7 +187,7 @@ enum Msg {
     Ui(String),
     Page(Uuid, bool, String),
     Timeout(Uuid, u64),
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     Crashed(Uuid),
     Downloading(Uuid),
     Downloaded(Uuid, String, bool),
@@ -203,10 +212,16 @@ enum Msg {
     Latest(Option<String>, bool),
     /// 图标已存好。
     Icon(Uuid),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     Purged(Uuid),
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     Menu(String),
+    /// 网页关掉了自己。
+    #[cfg(windows)]
+    Closed(Uuid),
+    /// 整个浏览器退出了，附上它的进程编号。
+    #[cfg(windows)]
+    EngineGone(u32),
 }
 
 #[cfg(feature = "chromium")]
@@ -226,6 +241,18 @@ struct App {
     opened: HashSet<Uuid>,
     /// 已删除的邮箱还开着浏览器窗口，登录数据暂时清不掉。
     browser_open: bool,
+    /// 正在清除登录数据的邮箱，以及清除时用的隐藏网页。
+    #[cfg(windows)]
+    erasing: HashMap<Uuid, (Instant, WebView)>,
+    /// 登录数据已清空，只剩空资料夹，等下次启动时删。
+    #[cfg(windows)]
+    erased: HashSet<Uuid>,
+    /// 浏览器主进程的编号，以及它上次意外退出的时间。
+    #[cfg(windows)]
+    engine: (u32, Option<Instant>),
+    /// 测试时假装没在用这个软件。
+    #[cfg(all(windows, debug_assertions))]
+    idle: bool,
     /// 在这之前不再自动检查新版本。
     next_check: u64,
     dir: PathBuf,
@@ -259,7 +286,10 @@ fn open_outside(url: &str) {
     let lower = url.to_ascii_lowercase();
     if ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
         // 测试时只记下来，不真的打开浏览器。
-        if cfg!(debug_assertions) || cfg!(not(target_os = "macos")) { println!("OUTSIDE {url}"); return }
+        if cfg!(any(debug_assertions, target_os = "linux")) { println!("OUTSIDE {url}"); return }
+        #[cfg(windows)]
+        win::open(url);
+        #[cfg(not(windows))]
         let _ = Command::new("/usr/bin/open").arg(url).spawn();
     }
 }
@@ -314,7 +344,16 @@ fn clean(id: Uuid, v: &Value) -> Result<Mailbox, String> {
     })
 }
 
+/// 系统自带的 curl。
+fn curl() -> Command {
+    #[cfg(windows)]
+    return win::curl();
+    #[cfg(not(windows))]
+    return Command::new("/usr/bin/curl");
+}
+
 /// 系统 Safari 的版本号；内核就是它的，网站靠这个判断兼容性。
+#[cfg(not(windows))]
 fn safari_version() -> String {
     let read = |program: &str, args: &[&str]| {
         let out = Command::new(program).args(args).output().ok().filter(|o| o.status.success())?;
@@ -331,6 +370,11 @@ fn safari_version() -> String {
         .unwrap_or_else(|| "17.0".into())
 }
 
+/// 只在下载网站图标时用。网页用 WebView2 自己的名称，与它实际的版本一致。
+#[cfg(windows)]
+fn user_agent() -> String { format!("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Maildown/{}", env!("CARGO_PKG_VERSION")) }
+
+#[cfg(not(windows))]
 fn user_agent() -> String {
     format!(
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{} Safari/605.1.15 Maildown/{}",
@@ -350,6 +394,10 @@ fn image_type(data: &[u8]) -> Option<&'static str> {
     }
 }
 
+#[cfg(windows)]
+use win::is_chinese as system_is_chinese;
+
+#[cfg(not(windows))]
 fn system_is_chinese() -> bool {
     #[cfg(target_os = "macos")]
     let languages = Command::new("/usr/bin/defaults").args(["read", "-g", "AppleLanguages"]).output()
@@ -373,7 +421,7 @@ impl App {
         let (file, agent, proxy) = (self.icon_file(id), self.agent.clone(), self.proxy.clone());
         std::thread::spawn(move || {
             let protocols = if cfg!(debug_assertions) { "=http,https" } else { "=https" };
-            let Ok(out) = Command::new("/usr/bin/curl")
+            let Ok(out) = curl()
                 .args(["-sfL", "--max-time", "15", "--max-filesize", "500000", "--proto", protocols, "--proto-redir", protocols, "-A", &agent, &url])
                 .output() else { return };
             if !out.status.success() || image_type(&out.stdout).is_none() { return }
@@ -420,6 +468,9 @@ impl App {
     }
 
     fn layout(&self) {
+        // 最小化时窗口大小是 0，不能让网页跟着缩小。恢复时会再排一次。
+        #[cfg(windows)]
+        if self.window.is_minimized() { return }
         if let Some(ui) = &self.ui { let _ = ui.set_bounds(self.bounds(0.0, 0.0, 0.0)); }
         for (id, view) in &self.views {
             let show = Some(*id) == self.config.selected && !self.covered && !self.status.get(id).is_some_and(|s| s.failed);
@@ -455,7 +506,17 @@ impl App {
         let proxy = self.proxy.clone();
         let dark = self.window.theme() == Theme::Dark;
         let icon_dir = self.dir.join("icons");
-        let ui = WebViewBuilder::new()
+        #[cfg(windows)]
+        let mut context = wry::WebContext::new(Some(win::engine_dir(&self.dir)));
+        #[cfg(windows)]
+        let builder = {
+            use {win::Common, wry::WebViewBuilderExtWindows};
+            // 界面不是网页，不要浏览器的刷新、查找等快捷键和右键菜单。
+            WebViewBuilder::new_with_web_context(&mut context).common().with_browser_accelerator_keys(false).with_default_context_menus(false)
+        };
+        #[cfg(not(windows))]
+        let builder = WebViewBuilder::new();
+        let ui = builder
             .with_custom_protocol("shelf".into(), move |_, request| {
                 if let Some(id) = request.uri().path().strip_prefix("/icon/").and_then(|id| Uuid::parse_str(id).ok()) {
                     let data = fs::read(icon_dir.join(id.to_string())).unwrap_or_default();
@@ -465,6 +526,10 @@ impl App {
                     };
                 }
                 let (kind, body): (_, &[u8]) = match request.uri().path() {
+                    // 界面靠这个标记改用 Windows 的样式和说法。
+                    #[cfg(windows)]
+                    "/" => return Response::builder().header("Content-Type", "text/html; charset=utf-8").header("Content-Security-Policy", POLICY)
+                        .body(include_str!("../ui/index.html").replace("<body>", "<body class=\"windows\">").into_bytes().into()).unwrap(),
                     "/" => ("text/html", include_bytes!("../ui/index.html")),
                     "/app.js" => ("text/javascript", include_bytes!("../ui/app.js")),
                     "/style.css" => ("text/css", include_bytes!("../ui/style.css")),
@@ -472,18 +537,29 @@ impl App {
                     _ => return Response::builder().status(404).body(Vec::new().into()).unwrap(),
                 };
                 Response::builder().header("Content-Type", if kind.starts_with("text/") { format!("{kind}; charset=utf-8") } else { kind.to_owned() })
-                    .header("Content-Security-Policy", "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'")
+                    .header("Content-Security-Policy", POLICY)
                     .body(body.to_vec().into()).unwrap()
             })
             .with_url("shelf://localhost/")
-            .with_navigation_handler(|url| url.starts_with("shelf://localhost/"))
+            .with_navigation_handler(|url| {
+                #[cfg(windows)]
+                return url.starts_with(win::UI);
+                #[cfg(not(windows))]
+                return url.starts_with("shelf://localhost/");
+            })
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_ipc_handler(move |request| { let _ = proxy.send_event(Msg::Ui(request.into_body())); })
             .with_background_color(if dark { (31, 32, 34, 255) } else { (252, 252, 252, 255) })
             .with_accept_first_mouse(true)
             .with_devtools(false)
             .with_bounds(self.bounds(0.0, 0.0, 0.0));
-        self.ui = Some(self.attach(ui)?);
+        let ui = self.attach(ui)?;
+        #[cfg(windows)]
+        {
+            self.engine.0 = win::engine(&ui);
+            if let Err(e) = win::shortcuts(&ui, &self.proxy).and_then(|_| win::watch_processes(&ui, None, &self.proxy)) { eprintln!("界面：{e}") }
+        }
+        self.ui = Some(ui);
         self.notice = false;
         Ok(())
     }
@@ -505,30 +581,47 @@ impl App {
     #[cfg(not(feature = "chromium"))]
     fn open_view(&mut self, item: &Mailbox) -> wry::Result<()> {
         let id = item.id;
-        let (page, begin, done) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
+        let (begin, done) = (self.proxy.clone(), self.proxy.clone());
         let home = item.url.clone();
         #[cfg(target_os = "linux")]
         let mut context = wry::WebContext::new(Some(self.dir.join("stores").join(id.to_string())));
         #[cfg(target_os = "linux")]
         let builder = WebViewBuilder::new_with_web_context(&mut context);
-        #[cfg(not(target_os = "linux"))]
+        #[cfg(windows)]
+        let environment = self.ui.as_ref().map(wry::WebViewExtWindows::environment);
+        #[cfg(windows)]
+        let builder = {
+            use {win::Common, wry::WebViewBuilderExtWindows};
+            let builder = WebViewBuilder::new().common().with_profile_name(win::profile_name(id));
+            match environment { Some(environment) => builder.with_environment(environment), None => return Err(wry::Error::InitScriptError) }
+        };
+        #[cfg(target_os = "macos")]
         let builder = WebViewBuilder::new();
         let status = self.status.entry(id).or_default();
         let login_seen = status.login_seen.clone();
         let url = status.resume.take().unwrap_or_else(|| item.url.clone());
+        #[cfg(windows)]
+        let (address, seen) = (home.clone(), login_seen.clone());
         let popups = self.popups.handler(id, home, login_seen.clone());
         let last = Rc::new(std::cell::RefCell::new(String::new()));
         let started = last.clone();
+        // WebView2 要先接好各种通知，再打开网址。
+        #[cfg(not(windows))]
+        let builder = {
+            let page = self.proxy.clone();
+            builder.with_url(&url).with_user_agent(&self.agent)
+                // 邮箱不需要摄像头、麦克风和位置。
+                .with_permission_handler(|_| PermissionResponse::Deny)
+                .with_on_page_load_handler(move |event, url| {
+                    let _ = page.send_event(Msg::Page(id, matches!(event, PageLoadEvent::Finished), url));
+                })
+        };
         let builder = builder
-            .with_url(&url)
-            .with_user_agent(&self.agent)
             .with_initialization_script_for_main_only(TOUCHED, false)
             .with_bounds(self.page_bounds(id))
             .with_back_forward_navigation_gestures(true)
             .with_hotkeys_zoom(true)
             .with_devtools(false)
-            // 邮箱不需要摄像头、麦克风和位置。
-            .with_permission_handler(|_| PermissionResponse::Deny)
             .with_navigation_handler(move |url| {
                 if place(&url, "") == Place::Login { login_seen.set(Some(Instant::now())) }
                 let inside = ["http:", "https:", "about:", "blob:", "data:"].iter().any(|p| url.starts_with(p));
@@ -536,9 +629,6 @@ impl App {
                 inside
             })
             .with_new_window_req_handler(popups)
-            .with_on_page_load_handler(move |event, url| {
-                let _ = page.send_event(Msg::Page(id, matches!(event, PageLoadEvent::Finished), url));
-            })
             .with_download_started_handler(move |_, path| {
                 *path = free_path(path.clone());
                 let _ = begin.send_event(Msg::Downloading(id));
@@ -569,6 +659,11 @@ impl App {
         }
         #[cfg(target_os = "macos")]
         mac::forget_pages(&view);
+        #[cfg(windows)]
+        {
+            win::prepare_mail(&view, id, &address, &seen, &self.proxy).map_err(|e| wry::Error::WebView2Error(e.into()))?;
+            view.load_url(&url)?;
+        }
         self.views.insert(id, view);
         self.opened.insert(id);
         self.status.entry(id).or_default().opened = Some(Instant::now());
@@ -603,7 +698,9 @@ impl App {
         if self.occluded { return false }
         #[cfg(target_os = "macos")]
         return !self.hidden && mac::visible(&self.window);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        return !self.hidden && win::visible(&self.window);
+        #[cfg(target_os = "linux")]
         return !self.hidden;
     }
 
@@ -611,7 +708,9 @@ impl App {
     fn pressed() -> bool {
         #[cfg(target_os = "macos")]
         return mac::memory_pressed();
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(windows)]
+        return win::memory_pressed();
+        #[cfg(target_os = "linux")]
         return std::env::var_os("MAILDOWN_PRESSED").is_some();
     }
 
@@ -672,6 +771,13 @@ impl App {
     /// 定时检查。平时切换邮箱、关闭弹窗、下载完成时会马上检查，这里负责到时间的。
     fn tick(&mut self) {
         self.look();
+        #[cfg(windows)]
+        {
+            let here = win::in_front();
+            #[cfg(debug_assertions)]
+            let here = here && !self.idle;
+            if here { self.unused = None } else { self.unused.get_or_insert_with(Instant::now); }
+        }
         self.doze();
         self.freshen();
         #[cfg(feature = "chromium")]
@@ -836,11 +942,19 @@ impl App {
         let site = host(url);
         let signing_in = s.login_seen.get().is_some_and(|t| t.elapsed() < LOGIN_GRACE);
         // 登录过期时，邮箱会自己反复跳去学校的登录页。这种要留下，也免得开出一堆标签页。
+        // 后退时可能越过邮箱，退到更早的登录页。这时直接打开邮箱。
+        #[cfg(windows)]
+        if std::mem::take(&mut s.returning) && now != Place::Mail && s.handed_off.as_ref().is_some_and(|(_, to)| *to != site) {
+            if let Some(view) = self.views.get(&id) { let _ = view.load_url(&home); }
+            return false;
+        }
         let bounced = s.handed_off.as_ref().is_some_and(|(t, to)| *to == site && t.elapsed() < HANDOFF_GAP)
             && s.returned.is_none_or(|t| t.elapsed() < BOUNCE);
         // 从邮箱里跳去别的网站才转交。登录途中经过的学校登录页必须留下，否则登录无法完成。
         if now == Place::Elsewhere && s.place == Some(Place::Mail) && !signing_in && !bounced && !looks_like_sign_in(url) {
             (s.handed_off, s.returned) = (Some((Instant::now(), site)), None);
+            #[cfg(windows)]
+            { s.returning = true }
             open_outside(url);
             if let Some(view) = self.views.get(&id) {
                 let _ = if view.can_go_back().unwrap_or(false) { view.go_back() } else { view.load_url(&home) };
@@ -855,6 +969,18 @@ impl App {
 
     fn profile_dir(&self, id: Uuid) -> PathBuf { self.dir.join("BrowserProfiles").join(id.to_string()) }
 
+    #[cfg(windows)]
+    fn open_in_browser(&self) -> Result<(), String> {
+        let Some(item) = self.current() else { return Ok(()) };
+        let browser = win::browser().ok_or("noBrowser")?;
+        let profile = self.profile_dir(item.id);
+        fs::create_dir_all(&profile).map_err(|_| "browserFailed")?;
+        Command::new(browser).arg(format!("--user-data-dir={}", profile.display()))
+            .args(["--no-first-run", "--no-default-browser-check"]).arg(format!("--app={}", item.url))
+            .spawn().map(|_| ()).map_err(|_| "browserFailed".into())
+    }
+
+    #[cfg(not(windows))]
     fn open_in_browser(&self) -> Result<(), String> {
         let Some(item) = self.current() else { return Ok(()) };
         let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
@@ -880,7 +1006,8 @@ impl App {
             if self.item(id).is_some() { continue }
             if browser_running(&self.profile_dir(id)) { self.browser_open = true; continue }
             // 测试环境里，打开过的存储要到退出后才会放手。
-            if cfg!(not(target_os = "macos")) && self.opened.contains(&id) { continue }
+            #[cfg(target_os = "linux")]
+            if self.opened.contains(&id) { continue }
             let gone = |p: PathBuf| !p.exists() || fs::remove_dir_all(p).is_ok();
             let clean = gone(self.profile_dir(id));
             #[cfg(target_os = "macos")]
@@ -893,11 +1020,50 @@ impl App {
                 let proxy = self.proxy.clone();
                 WebView::remove_data_store(id.as_bytes(), move |r| if r.is_ok() { let _ = proxy.send_event(Msg::Purged(id)); });
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(windows)]
+            if clean && !self.erased.contains(&id) {
+                // 本次打开过的，文件还被浏览器占着：先清空内容，下次启动时再删资料夹。
+                if !self.opened.contains(&id) && gone(win::profile_dir(&self.dir, id)) { self.config.pending_delete.retain(|x| *x != id) }
+                else if self.erasing.get(&id).is_none_or(|(since, _)| since.elapsed() > SOON) { self.erase(id) }
+            }
+            #[cfg(target_os = "linux")]
             if clean && gone(self.dir.join("stores").join(id.to_string())) { self.config.pending_delete.retain(|x| *x != id); }
         }
         if self.config.pending_delete.len() != before { self.save() }
         if self.browser_open != was_open { self.push(None, None) }
+    }
+
+    /// 用一个看不见的网页清掉这个邮箱的登录数据。
+    #[cfg(windows)]
+    fn erase(&mut self, id: Uuid) {
+        use {win::Common, wry::WebViewBuilderExtWindows};
+        let Some(environment) = self.ui.as_ref().map(wry::WebViewExtWindows::environment) else { return };
+        let proxy = self.proxy.clone();
+        let builder = WebViewBuilder::new().common().with_environment(environment).with_profile_name(win::profile_name(id)).with_visible(false).with_focused(false);
+        match self.attach(builder) {
+            Ok(view) => {
+                if let Err(e) = win::erase(&view, move || { let _ = proxy.send_event(Msg::Purged(id)); }) { eprintln!("清除登录数据：{e}") }
+                self.erasing.insert(id, (Instant::now(), view));
+            }
+            Err(e) => eprintln!("清除登录数据：{e}"),
+        }
+    }
+
+    /// 整个浏览器意外退出后重新打开界面和正在看的邮箱。短时间内又退出的，邮箱先不打开。
+    #[cfg(windows)]
+    fn restart_engine(&mut self) -> Option<String> {
+        let again = self.engine.1.replace(Instant::now()).is_some_and(|t| t.elapsed() < CRASH_GAP);
+        for id in self.views.keys().copied().collect::<Vec<_>>() {
+            self.popups.close_all(id);
+            self.release(id);
+            if let Some(s) = self.status.get_mut(&id) { s.downloads = 0 }
+        }
+        self.erasing.clear();
+        self.covered = false;
+        self.ui = None;
+        if let Err(e) = self.open_ui() { eprintln!("界面：{e}"); return Some("viewFailed".into()) }
+        if let Some(id) = self.config.selected.filter(|_| again) { self.status.entry(id).or_default().failed = true; return None }
+        self.show(self.config.selected).err()
     }
 
     fn move_by(&mut self, id: Uuid, step: i64) {
@@ -912,7 +1078,7 @@ impl App {
     }
 
     /// 与左侧显示顺序一致的第 n 个邮箱。
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     fn nth(&self, n: usize) -> Option<Uuid> {
         let mut groups: Vec<&str> = vec![];
         let (rare, usual): (Vec<&Mailbox>, Vec<&Mailbox>) = self.config.items.iter().partition(|m| m.rare);
@@ -992,7 +1158,11 @@ impl App {
                 println!("JS {}", popups + 1);
             }
             #[cfg(debug_assertions)]
-            "unused" => self.unused = Some(Instant::now()),
+            "unused" => {
+                self.unused = Some(Instant::now());
+                #[cfg(windows)]
+                { self.idle = true }
+            }
             #[cfg(debug_assertions)]
             "occlude" => self.occluded = arg == true,
             #[cfg(debug_assertions)]
@@ -1022,6 +1192,12 @@ impl App {
                 self.install_menu();
             }
             "download" => open_outside(updates::PAGE),
+            #[cfg(windows)]
+            "menu" => self.show_menu(arg),
+            #[cfg(windows)]
+            "about" => win::about(&self.window, self.zh()),
+            #[cfg(windows)]
+            "quit" => win::close(&self.window),
             "drag" => { let _ = self.window.drag_window(); }
             "zoom" => self.window.set_maximized(!self.window.is_maximized()),
             "browser" => self.open_in_browser()?,
@@ -1047,11 +1223,19 @@ impl App {
         Ok(())
     }
 
+    /// 还有已删除邮箱的登录数据没清掉。
+    fn cleaning(&self) -> bool {
+        #[cfg(windows)]
+        return self.config.pending_delete.iter().any(|id| !self.erased.contains(id));
+        #[cfg(not(windows))]
+        return !self.config.pending_delete.is_empty();
+    }
+
     /// 把最新状态交给界面。
     fn push(&self, error: Option<String>, note: Option<Value>) {
         let error = error.or_else(|| self.storage.take_failure().then(|| "saveFailed".into()));
         let problem = self.storage.problem.map(|p| p.key())
-            .or((!self.config.pending_delete.is_empty()).then_some(if self.browser_open { "cleaningBrowser" } else { "cleaning" }));
+            .or(self.cleaning().then_some(if self.browser_open { "cleaningBrowser" } else { "cleaning" }));
         let items: Vec<Value> = self.config.items.iter().map(|m| {
             let s = self.status.get(&m.id);
             let mut v = serde_json::to_value(m).unwrap_or_default();
@@ -1087,7 +1271,22 @@ impl App {
         }
     }
 
+    /// Windows 没有屏幕顶部的菜单栏，菜单从侧边栏的按钮弹出。选中后经 `Msg::Menu` 送回。
+    #[cfg(windows)]
+    fn show_menu(&self, at: &Value) {
+        use {muda::ContextMenu, tao::platform::windows::WindowExtWindows};
+        let position = muda::dpi::LogicalPosition::new(at[0].as_f64().unwrap_or(0.0), at[1].as_f64().unwrap_or(0.0));
+        match build_menu(self.zh(), self.config.lang.as_deref(), !self.config.no_updates) {
+            // SAFETY: 窗口在软件退出前一直有效。
+            Ok(menu) => { unsafe { menu.show_context_menu_for_hwnd(self.window.hwnd(), Some(position.into())) }; }
+            Err(e) => eprintln!("菜单：{e}"),
+        }
+    }
+
     fn remember_size(&mut self) {
+        // 最小化时大小是 0，铺满屏幕时也不是平时的大小，都不记。
+        #[cfg(windows)]
+        if self.window.is_minimized() || self.window.is_maximized() { return self.save() }
         let s = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
         self.config.size = Some((s.width, s.height));
         self.save();
@@ -1180,6 +1379,24 @@ impl App {
             }
             Msg::IconUrl(id, url) => { self.fetch_icon(id, url); return }
             Msg::Icon(id) => if self.item(id).is_some() { *self.icons.entry(id).or_default() += 1 } else { self.drop_icon(id) },
+            #[cfg(windows)]
+            Msg::Purged(id) => {
+                self.erasing.remove(&id);
+                self.erased.insert(id);
+                if !self.cleaning() { note = Some(json!(["cleaned", ""])) }
+            }
+            #[cfg(windows)]
+            Msg::Closed(id) => {
+                self.popups.close_all(id);
+                self.release(id);
+                if let Some(s) = self.status.get_mut(&id) { (s.failed, s.downloads) = (true, 0) }
+            }
+            #[cfg(windows)]
+            Msg::EngineGone(pid) => {
+                // 每个网页都会报一次，只处理第一次。
+                if pid != self.engine.0 { return }
+                error = self.restart_engine();
+            }
             #[cfg(target_os = "macos")]
             Msg::Purged(id) => {
                 if !self.config.pending_delete.contains(&id) { return }
@@ -1187,7 +1404,7 @@ impl App {
                 self.save();
                 if self.config.pending_delete.is_empty() { note = Some(json!(["cleaned", ""])) }
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             Msg::Menu(name) => match name.parse::<usize>() {
                 Ok(n) => if let Some(id) = self.nth(n - 1) { error = self.select(Some(id)).err() },
                 Err(_) if name == "new" => { self.reveal(); if let Some(ui) = &self.ui { let _ = ui.evaluate_script("openForm()"); } return }
@@ -1201,7 +1418,11 @@ impl App {
     }
 }
 
+#[cfg(windows)]
+use win::browser_running;
+
 /// 这个浏览器资料夹是否还有浏览器在用。Chrome、Edge 和 Brave 运行时会留下写着进程号的锁。
+#[cfg(not(windows))]
 fn browser_running(profile: &std::path::Path) -> bool {
     let Ok(lock) = fs::read_link(profile.join("SingletonLock")) else { return false };
     let lock = lock.to_string_lossy();
@@ -1248,13 +1469,39 @@ fn build_menu(zh: bool, lang: Option<&str>, auto: bool) -> muda::Result<muda::Me
     Menu::with_items(&[&app, &edit, &mail, &window])
 }
 
+/// Windows 的菜单从侧边栏弹出，只放界面上没有的，以及带快捷键的常用操作。快捷键由 win.rs 处理，这里只显示。
+#[cfg(windows)]
+fn build_menu(zh: bool, lang: Option<&str>, auto: bool) -> muda::Result<muda::Menu> {
+    use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem as P, Submenu};
+    let t = |cn: &'static str, en: &'static str| if zh { cn } else { en };
+    let item = |id: &str, text: &str, key: &str| MenuItem::with_id(id, if key.is_empty() { text.to_owned() } else { format!("{text}\t{key}") }, true, None);
+    let pick = |id: &str, text: &str, on: bool| CheckMenuItem::with_id(id, text, true, on, None);
+    let language = Submenu::with_items(t("语言", "Language"), true, &[
+        &pick("lang-system", t("跟随系统", "Match system"), lang.is_none()),
+        &pick("lang-zh", "中文", lang == Some("zh")), &pick("lang-en", "English", lang == Some("en")),
+    ])?;
+    Menu::with_items(&[
+        &item("new", t("添加邮箱", "Add Mailbox"), "Ctrl+Shift+N"), &P::separator(),
+        &item("back", t("后退", "Back"), "Alt+←"), &item("reload", t("刷新", "Reload"), "Ctrl+R"),
+        &item("home", t("回到邮箱首页", "Go to Inbox Page"), "Ctrl+Shift+H"),
+        &item("collapse", t("收起或展开侧边栏", "Toggle Sidebar"), "Ctrl+\\"), &P::separator(),
+        &language, &item("checkUpdates", t("检查新版本", "Check for Updates"), ""), &pick("autoUpdates", t("每天自动检查新版本", "Check for Updates Daily"), auto), &P::separator(),
+        &item("about", t("关于 Maildown", "About Maildown"), ""), &item("quit", t("退出", "Exit"), ""),
+    ])
+}
+
 fn main() {
+    #[cfg(windows)]
+    if win::engine_missing(system_is_chinese()) || win::already_running() { return }
+    #[cfg(windows)]
+    let dir = win::data_dir();
+    #[cfg(not(windows))]
     let home = PathBuf::from(std::env::var_os("HOME").expect("缺少 HOME"));
     #[cfg(target_os = "macos")]
     // 沿用改名前的目录，保留已有邮箱。
     // Chromium 版沿用试验时的资料夹名，改了就要重新登录。
     let dir = home.join("Library/Application Support").join(if cfg!(feature = "chromium") { "Maildown CEF" } else { "MailShelf" });
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let dir = home.join("maildown-data");
     fs::create_dir_all(&dir).expect("无法创建数据目录");
     #[cfg(unix)]
@@ -1276,6 +1523,11 @@ fn main() {
         builder.with_titlebar_transparent(true).with_title_hidden(true).with_fullsize_content_view(true)
             .with_traffic_light_inset(LogicalPosition::new(12.0, 20.0)).with_automatic_window_tabbing(false)
     };
+    #[cfg(windows)]
+    let builder = {
+        use tao::platform::windows::WindowBuilderExtWindows;
+        builder.with_window_icon(win::icon()).with_taskbar_icon(win::icon())
+    };
     let window = builder.build(&event_loop).expect("无法创建窗口");
     #[cfg(target_os = "linux")]
     let fixed = {
@@ -1287,7 +1539,7 @@ fn main() {
         let _ = LogicalPosition::new(0.0, 0.0);
         fixed
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", windows))]
     {
         let proxy = proxy.clone();
         muda::MenuEvent::set_event_handler(Some(std::sync::Arc::new(move |e: muda::MenuEvent| { let _ = proxy.send_event(Msg::Menu(e.id.0.clone())); })));
@@ -1302,6 +1554,14 @@ fn main() {
         system_zh: system_is_chinese(), popups, hidden: false, away: None, unused: None, watch: Arc::default(),
         #[cfg(debug_assertions)]
         occluded: false,
+        #[cfg(windows)]
+        erasing: HashMap::new(),
+        #[cfg(windows)]
+        erased: HashSet::new(),
+        #[cfg(windows)]
+        engine: (0, None),
+        #[cfg(all(windows, debug_assertions))]
+        idle: false,
         icons: HashMap::new(),
         #[cfg(target_os = "macos")]
         menu: None,
@@ -1354,7 +1614,18 @@ fn main() {
                 app.push(error, None);
             }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id != app.window.id() => { app.popups.close(window_id); app.doze() }
-            Event::WindowEvent { window_id, event: WindowEvent::Focused(true), .. } if window_id == app.window.id() => { app.unused = None; app.look() }
+            Event::WindowEvent { window_id, event: WindowEvent::Focused(true), .. } if window_id == app.window.id() => {
+                app.unused = None;
+                app.look();
+                // 切回软件时，焦点在窗口上，不在网页里，要交还给网页。
+                #[cfg(windows)]
+                if app.covered || !app.config.selected.is_some_and(|id| app.views.contains_key(&id)) { if let Some(ui) = &app.ui { let _ = ui.focus(); } } else { app.enter_page() }
+            }
+            #[cfg(windows)]
+            Event::WindowEvent { window_id, event: WindowEvent::Moved(_), .. } if window_id == app.window.id() => for view in app.ui.iter().chain(app.views.values()) { win::moved(view) },
+            // 焦点进了网页，窗口也会以为失去了焦点。Windows 由定时检查来判断。
+            #[cfg(windows)]
+            Event::WindowEvent { event: WindowEvent::Focused(false), .. } => {}
             Event::WindowEvent { window_id, event: WindowEvent::Focused(false), .. } if window_id == app.window.id() => app.unused = Some(Instant::now()),
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.layout(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {

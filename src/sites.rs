@@ -47,6 +47,14 @@ pub fn looks_like_sign_in(url: &str) -> bool {
         || ["/adfs/", "/idp/", "/cas/", "/saml", "/simplesaml/", "/shibboleth"].iter().any(|p| url.path().to_ascii_lowercase().starts_with(p))
 }
 
+/// 从 `from` 去 `url` 时，这个网站能不能连接本机的验证软件，例如 Okta Verify。只放行登录途中经过的网站。
+/// `signing_in` 表示刚经过登录网站，或是被别的网站转过来的。
+#[cfg(any(windows, test))]
+pub fn may_reach_device(url: &str, home: &str, from: &str, signing_in: bool) -> bool {
+    let past_mail = !host(from).is_empty() && place(from, home) != Place::Mail;
+    url.starts_with("https:") && place(url, home) != Place::Mail && (signing_in || past_mail || looks_like_sign_in(url))
+}
+
 /// 弹窗是否留在软件里。
 pub fn popup_stays(url: &str, home: &str) -> bool {
     url.is_empty() || url == "about:blank" || matches!(place(url, home), Place::Mail | Place::Login)
@@ -69,6 +77,11 @@ mod tests {
         assert_eq!(place("https://badexample.edu/", school), Place::Elsewhere);
         for url in ["https://sso.example.edu/x", "https://example.okta.com/app", "https://example.edu/adfs/ls/?a=1", "https://example.edu/idp/profile"] { assert!(looks_like_sign_in(url), "{url}") }
         for url in ["http://sso.example.edu/", "https://okta.com.evil.example/", "https://notokta.com/", "https://www.example.edu/news/sso", "https://forms.office.com/"] { assert!(!looks_like_sign_in(url), "{url}") }
+        let okta = "https://example.okta.com/app";
+        assert!(may_reach_device(okta, outlook, "", false) && may_reach_device("https://www.example.edu/", outlook, okta, false));
+        assert!(may_reach_device("https://www.example.edu/", outlook, "", true));
+        assert!(!may_reach_device("https://www.example.com/", outlook, outlook, false) && !may_reach_device("http://sso.example.edu/", outlook, okta, true));
+        assert!(!may_reach_device(outlook, outlook, okta, true));
         assert!(popup_stays("about:blank", outlook) && !popup_stays("https://docs.google.com/", outlook));
     }
 }
