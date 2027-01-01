@@ -776,6 +776,7 @@ fn main() {
                 "/" => ("text/html", include_str!("../ui/index.html")),
                 "/app.js" => ("text/javascript", include_str!("../ui/app.js")),
                 "/style.css" => ("text/css", include_str!("../ui/style.css")),
+                "/app-icon.svg" => ("image/svg+xml", include_str!("../mac/icon.svg")),
                 _ => return Response::builder().status(404).body(Vec::new().into()).unwrap(),
             };
             Response::builder().header("Content-Type", format!("{kind}; charset=utf-8"))

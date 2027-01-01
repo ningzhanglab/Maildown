@@ -3,7 +3,7 @@ const COLORS = ['#5b7f9c', '#b0665c', '#6b8f71', '#b08d4f', '#85719b', '#7c8288'
 const TEXT = {
   zh: {
     add: '添加邮箱', back: '后退', reload: '刷新', settings: '邮箱设置', collapse: '收起侧边栏', expand: '展开侧边栏', mailboxes: '邮箱',
-    kind: '邮箱类型', work: '学校或单位 Outlook', outlook: '个人 Outlook', custom: '其他网址', url: '网址', name: '名称', group: '分类', color: '颜色',
+    kind: '类型', work: '工作 Outlook', outlook: '个人 Outlook', custom: '其他', url: '网址', name: '名称', group: '分类', color: '标记色', order: '顺序',
     chrome: '改用 Chrome 打开', chromeHint: '软件里登录不了时再勾选，会打开单独的窗口。',
     save: '保存', addShort: '添加', cancel: '取消', up: '上移', down: '下移', remove: '删除', removeSure: '确认删除',
     removeHint: '将移除这个邮箱，并清除本机的登录状态。邮件不受影响。',
@@ -19,15 +19,15 @@ const TEXT = {
   },
   en: {
     add: 'Add mailbox', back: 'Back', reload: 'Reload', settings: 'Mailbox settings', collapse: 'Collapse sidebar', expand: 'Expand sidebar', mailboxes: 'Mailboxes',
-    kind: 'Mailbox type', work: 'School or work Outlook', outlook: 'Personal Outlook', custom: 'Another website', url: 'Web address', name: 'Name', group: 'Group', color: 'Color',
+    kind: 'Type', work: 'Work Outlook', outlook: 'Personal Outlook', custom: 'Other', url: 'Address', name: 'Name', group: 'Group', color: 'Marker', order: 'Order',
     chrome: 'Open in Chrome instead', chromeHint: 'Use this if you can’t sign in here. Opens a separate window.',
-    save: 'Save', addShort: 'Add', cancel: 'Cancel', up: 'Up', down: 'Down', remove: 'Delete', removeSure: 'Confirm delete',
+    save: 'Save', addShort: 'Add', cancel: 'Cancel', up: 'Move up', down: 'Move down', remove: 'Delete', removeSure: 'Confirm delete',
     removeHint: 'This removes the mailbox and signs it out on this Mac. Your mail is not affected.',
     welcome: 'Add your mailboxes', welcomeText: 'Each mailbox opens its official website with its own sign-in. Maildown never reads or stores your password.',
     chromeText: 'This mailbox opens in its own Chrome window. If it’s already open, press Command + Tab to switch to it.', openWindow: 'Open window',
     failed: 'The page didn’t open', failedText: 'Check your connection, then reload.', retry: 'Reload',
     rejected: 'Google doesn’t allow signing in here. In mailbox settings, choose Open in Chrome instead.',
-    needName: 'Enter a name.', needUrl: 'Enter a full web address starting with https://.', badUrl: 'The address must start with https:// and can’t contain a password.',
+    needName: 'Enter a name.', needUrl: 'Enter a full address starting with https://.', badUrl: 'The address must start with https:// and can’t contain a password.',
     noBrowser: 'Chrome, Edge or Brave wasn’t found. Install one of them first.', browserFailed: 'The browser didn’t start. Try again.', viewFailed: 'The page couldn’t be created. Reopen Maildown.',
     downloaded: 'Saved to Downloads: ', downloadFailed: 'Download didn’t finish. Try again: ',
     site: 'Current site', renameName: 'Double-click to rename', renameGroup: 'Rename group',
@@ -125,8 +125,10 @@ function initial(m) {
 function row(m) {
   const mark = el('span', { className: 'mark' }, el('i'))
   // 网站自己的图标；取不到时只显示色点。
-  if (m.icon != null) mark.prepend(el('img', { src: `/icon/${m.id}?${m.icon}`, alt: '', draggable: false, onerror: (e) => e.target.remove() }))
+  if (m.icon != null) mark.prepend(el('img', { src: `/icon/${m.id}?${m.icon}`, alt: '', draggable: false, onerror: (e) => e.target.replaceWith(el('i')) }))
+  // 展开时有名称，不需要再标记。
   const letter = state.collapsed ? initial(m) : ''
+  if (m.icon != null && !letter) mark.lastChild.remove()
   if (letter) { mark.lastChild.textContent = letter; mark.classList.add('lettered') }
   const title = state.collapsed ? m.name : `${m.name}\n${t('renameName')}`
   const b = el('button', { className: m.loading ? 'box loading' : 'box', title, ariaLabel: m.name }, mark, el('span', { className: 'name', textContent: m.name }))
@@ -172,7 +174,9 @@ function rename(node, value, max, save) {
   box.select()
 }
 function panel(item) {
-  const show = (title, text, label, fn) => $('panel').replaceChildren(el('h1', { textContent: title }), el('p', { textContent: text }), el('button', { className: 'primary', textContent: label, onclick: fn }))
+  const icon = item?.icon != null ? [el('img', { src: `/icon/${item.id}?${item.icon}`, alt: '', draggable: false, onerror: (e) => e.target.remove() })]
+    : item ? [] : [el('img', { className: 'app', src: '/app-icon.svg', alt: '', draggable: false })]
+  const show = (title, text, label, fn) => $('panel').replaceChildren(...icon, el('h1', { textContent: title }), el('p', { textContent: text }), el('button', { className: 'primary', textContent: label, onclick: fn }))
   if (!item) show(t('welcome'), t('welcomeText'), t('add'), () => openForm())
   else if (item.mode === 'browser') show(item.name, t('chromeText'), t('openWindow'), () => send('browser'))
   else if (item.failed) show(t('failed'), t('failedText'), t('retry'), () => send('reload'))
@@ -203,7 +207,8 @@ window.openForm = (item) => {
   $('error').textContent = ''
   $('remove').className = ''
   formText()
-  $('manage').hidden = !item
+  $('remove').hidden = !item
+  $('order').hidden = !item
   input('type').value = item?.type ?? 'work'
   input('color').value = item?.color ?? COLORS[state.items.length % COLORS.length]
   if (item) {
