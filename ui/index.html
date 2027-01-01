@@ -10,8 +10,11 @@
   </div>
   <nav id="list" data-tip="mailboxes"></nav>
   <button id="add" class="quiet" data-tip="add"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg><span data-t="add"></span></button>
+  <div id="foot">
   <p id="note" role="status"></p>
+  <section id="rare"><button id="rareToggle" class="quiet" aria-controls="rareList"><svg viewBox="0 0 16 16"><path d="M6.2 4.2 10 8l-3.8 3.8"/></svg><span data-t="rare"></span></button><nav id="rareList" aria-labelledby="rareToggle"></nav></section>
   <button id="edit" class="quiet" data-tip="settings"><svg viewBox="0 0 16 16"><path d="M2.5 5h5M11.5 5h2M2.5 11h2M8.5 11h5"/><circle cx="9.5" cy="5" r="1.8"/><circle cx="6.5" cy="11" r="1.8"/></svg><span data-t="settings"></span></button>
+  </div>
 </aside>
 <main>
   <p id="site" hidden><span id="siteLabel"></span> <strong id="siteHost"></strong></p>
@@ -36,6 +39,7 @@
     <div class="line" id="order"><span class="label" data-t="order"></span><div class="pair">
       <button type="button" id="up" data-tip="up"><svg viewBox="0 0 16 16"><path d="M4 9.8 8 5.8l4 4"/></svg></button>
       <button type="button" id="down" data-tip="down"><svg viewBox="0 0 16 16"><path d="M4 6.2l4 4 4-4"/></svg></button></div></div>
+    <label class="line check"><span class="label"></span><span><input type="checkbox" name="rare"><span data-t="rare"></span><small data-t="rareHint"></small></span></label>
     <label class="line check"><span class="label"></span><span><input type="checkbox" name="browser"><span data-t="chrome"></span><small data-t="chromeHint"></small></span></label>
     <p id="error" role="alert"></p>
     <footer>

@@ -15,5 +15,6 @@ Only a maintainer decides when to make a release; until then, entries stay under
 ## Unreleased
 
 ### Added
+- Mailboxes marked as rarely used move to a folded section at the bottom of the sidebar and sleep as soon as you switch away ([#2](https://github.com/ningzhanglab/Maildown/pull/2)).
 - MIT license ([#1](https://github.com/ningzhanglab/Maildown/pull/1)).
 - Maildown, a Mac app that keeps several mailboxes in one window with separate sign-ins, a collapsible sidebar, site icons, renaming, and English and Chinese. Jumps to other websites open in the default browser, and mailboxes left alone sleep to free memory ([#1](https://github.com/ningzhanglab/Maildown/pull/1)).
