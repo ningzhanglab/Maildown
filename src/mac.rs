@@ -52,14 +52,20 @@ pub fn install(ui: &WebView, send: impl Fn(usize, Notice) + 'static) {
     }
 }
 
-/// 不保留后退用的旧页面，登录时经过的网站就不会一直占着内存。后退仍可用，只是会重新载入。
+/// 网页创建后的两项设置。
 ///
-/// 这个开关不在苹果的公开接口里，所以先确认系统支持，不支持就跳过。
-pub fn forget_pages(view: &WebView) {
+/// 一、从窗口取下来时不暂停，否则网站没法自动保存草稿。
+///
+/// 二、不保留后退用的旧页面，登录时经过的网站就不会一直占着内存。后退仍可用，只是会重新载入。
+///
+/// 第二个开关不在苹果的公开接口里，所以先确认系统支持，不支持就跳过。
+pub fn prepare(view: &WebView) {
     let view = view.webview();
     unsafe {
         let configuration: Retained<AnyObject> = msg_send![&*view, configuration];
         let preferences: Retained<AnyObject> = msg_send![&*configuration, preferences];
+        // WKInactiveSchedulingPolicyNone
+        if responds(&preferences, sel!(setInactiveSchedulingPolicy:)) { let _: () = msg_send![&*preferences, setInactiveSchedulingPolicy: 2_isize]; }
         let set = sel!(_setUsesPageCache:);
         if responds(&preferences, set) { let _: () = msg_send![&*preferences, _setUsesPageCache: false]; }
     }
@@ -92,4 +98,19 @@ pub fn memory_pressed() -> bool {
     let (mut level, mut size) = (0 as c_int, size_of::<c_int>());
     let read = unsafe { sysctlbyname(c"kern.memorystatus_vm_pressure_level".as_ptr(), (&raw mut level).cast(), &mut size, std::ptr::null_mut(), 0) };
     read == 0 && level >= 2
+}
+
+fn parent(view: &WebView) -> Option<Retained<AnyObject>> { unsafe { msg_send![&*view.webview(), superview] } }
+
+/// 把网页从窗口里取下来，它会继续运行。已经取下的返回 `false`。
+pub fn take_out(view: &WebView) -> bool {
+    if parent(view).is_none() { return false }
+    unsafe { let _: () = msg_send![&*view.webview(), removeFromSuperview]; }
+    true
+}
+
+/// 放回窗口，在界面的上层。
+pub fn put_back(view: &WebView, ui: &WebView) {
+    if parent(view).is_some() { return }
+    if let Some(window) = parent(ui) { unsafe { let _: () = msg_send![&*window, addSubview: &*view.webview()]; } }
 }
