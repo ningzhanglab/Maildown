@@ -12,11 +12,26 @@ Use Outlook at two universities? Give each account a name and click the school�
 
 You’ll need **a Mac with Apple silicon running macOS 14 or later**. To check, open the Apple menu in the top-left corner and choose **About This Mac**.
 
-1. Open [GitHub Releases](https://github.com/ningzhanglab/Maildown/releases). If a release is available, expand **Assets** under the latest version and download the Maildown app for Mac. The file with **Chromium** in its name is a trial version that shows mail pages with Chromium; choose the other one if you’re not sure. Both install as **Maildown**, so one replaces the other.
+1. Open [GitHub Releases](https://github.com/ningzhanglab/Maildown/releases). If a release is available, expand **Assets** under the latest version and download the Maildown app for Mac. There are two; see [Which version?](#which-version)
 2. Open **Downloads** in Finder. Double-click the ZIP to extract it or the DMG to open it. Look for **Maildown.app**. Finder may show it as **Maildown**.
 3. Drag **Maildown** into **Applications**, then double-click it there. When you see **Add mailbox**, you’re ready to sign in.
 
 > **Can’t find the download?** If GitHub says “There aren’t any releases here”, no app package has been published yet. **Code → Download ZIP** and **Source code** contain only the source files. Unzipping them won’t give you a runnable app.
+
+## Which version?
+
+Both look and work the same. They differ in the engine that shows your mail pages. If you’re not sure, choose the regular one.
+
+| | Regular | Chromium (trial) |
+|---|---|---|
+| **File name** | `Maildown-<version>.zip` | `Maildown-Chromium-<version>.zip` |
+| **Engine** | Built into macOS | Chromium, as used by Chrome |
+| **Size** | Small | About 300 MB |
+| **Engine updates** | Come with macOS | Come only with a new Maildown version |
+| **When you close the window** | Stays in the background | Quits after about a minute, unless a draft or download is open |
+| **New versions** | Tells you in the sidebar | Check this page yourself |
+
+Both install as **Maildown**, so putting one in Applications replaces the other. Each keeps its own mailboxes and sign-ins, so you add them again when you switch. **About Maildown** shows “(Chromium)” if you have the trial.
 
 ## What if macOS can’t verify the developer?
 
