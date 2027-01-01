@@ -15,7 +15,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin && rustup default stable
       - name: Unit tests
         run: cargo test --locked && node tests/ui.mjs
@@ -31,11 +31,11 @@ jobs:
           codesign --verify --strict dist/Maildown.app
           lipo -archs dist/Maildown.app/Contents/MacOS/Maildown | grep -x arm64
           cd dist && ditto -c -k --keepParent Maildown.app Maildown.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Maildown
           path: dist/Maildown.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshots
@@ -46,8 +46,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev xvfb xdotool x11-apps
-      - run: cargo test --locked && node tests/ui.mjs && cargo build --locked
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev xvfb xdotool
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          (cargo test --locked && node tests/ui.mjs && cargo build --locked) 2>&1 | tee log.txt || { echo "::error title=Linux build::$(grep -v Compiling log.txt | tail -12 | tr '\n' ' ')"; exit 1; }
       - run: xvfb-run -a -s "-screen 0 1240x800x24" python3 tests/smoke.py

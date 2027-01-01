@@ -55,6 +55,8 @@ def check(name, passed, detail=""):
     print("PASS" if passed else "FAIL", name, "" if passed else detail)
     if not passed:
         failures.append(name)
+        if os.environ.get("GITHUB_ACTIONS"):  # shown on the pull request, where the log is not
+            print(f"::error title=Linux test::{name} {str(detail)[-700:]}".replace("\n", " "))
 
 
 class Site(http.server.BaseHTTPRequestHandler):
