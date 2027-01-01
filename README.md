@@ -67,7 +67,7 @@ Closing the window only hides it. `⌘Q` quits.
 | `src/main.rs` | The app: windows, mailboxes, storage and menus |
 | `src/sites.rs` | Rules for which sites stay in the app and how unread counts are read |
 | `ui/` | The sidebar and forms (HTML, CSS, JavaScript), built into the app |
-| `mac/` | App metadata and icon (drawn by `scripts/make-icon.py`) |
+| `mac/` | App metadata and icon (edit `icon.svg`, then run `scripts/make-icon.py`) |
 | `scripts/` | Build scripts; `cross/` is only for building on Linux |
 | `tests/smoke.py` | End-to-end test against a fake mailbox, run on Linux |
 
