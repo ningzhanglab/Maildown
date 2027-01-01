@@ -654,7 +654,7 @@ impl App {
         if !self.config.pending_delete.is_empty() { self.purge() }
         // 窗口关着、邮箱都休眠了，界面也不必留着。界面要在网页下层，所以还有网页时不能重建。
         if self.hidden && !self.covered && self.views.is_empty() && self.ui.is_some() && self.away.is_some_and(|t| t.elapsed() >= Self::scaled(SOON)) {
-            self.ui = None;
+            if let Some(ui) = self.ui.take() { Self::end(ui) }
             #[cfg(debug_assertions)]
             println!("UI CLOSED");
         }

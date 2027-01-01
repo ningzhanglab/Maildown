@@ -132,6 +132,12 @@ def pages():
     return len(found)
 
 
+def describe():
+    """Age and memory of each web page process."""
+    found = subprocess.run("ps -axo etime=,rss=,comm= | grep WebKit.WebContent | grep -v grep | awk '{print $1, int($2/1024) \"MB\"}'", shell=True, capture_output=True, text=True)
+    return found.stdout.split("\n")[:-1]
+
+
 def quits(app, wait=8):
     return until(lambda: app.poll() is not None, wait)
 
@@ -223,10 +229,10 @@ def sleeping():
     left = until(lambda: pages() == before, 30)
 
     app = start(a, MAILDOWN_MINUTE="3")
-    running = pages()
+    running = describe()
     visits = len(hits["/a"])
     do(app, "hide", wait=0)
-    check("with the window closed, everything is released", until(lambda: "UI CLOSED" in output, 30) and until(lambda: pages() == before, 60), dict(before=before, left=left, running=running, now=pages(), closed="UI CLOSED" in output))
+    check("with the window closed, everything is released", until(lambda: "UI CLOSED" in output, 30) and until(lambda: pages() == before, 60), dict(before=before, left=left, running=running, now=describe(), closed="UI CLOSED" in output))
     do(app, "reveal", wait=4)
     check("everything is back when the window opens", len(hits["/a"]) == visits + 1 and ask(app, "ui", "document.querySelectorAll('#list .box').length") == 1)
     shot("reopened")

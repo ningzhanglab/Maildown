@@ -49,6 +49,18 @@ PAGES = {
     "/expired": """<title>Expired</title><script>setTimeout(() => { location = "http://localhost:PORT/school" }, 300)</script>""",
 }
 hits, output, failures = {}, [], []
+LOG = HOME / "stderr.txt"
+
+
+def crashed(kind, error, trace):
+    sys.__excepthook__(kind, error, trace)
+    log = LOG.read_text()[-500:] if LOG.exists() else ""
+    line = f"line {trace.tb_lineno}: {error} {output[-3:]} {log}"
+    if os.environ.get("GITHUB_ACTIONS"):
+        print("::error title=Linux test::" + line.replace("\n", " "))
+
+
+sys.excepthook = crashed
 
 
 def check(name, passed, detail=""):
@@ -117,7 +129,7 @@ def config():
 
 def start(**env):
     app = subprocess.Popen([ROOT / "target/debug/maildown"], env={**os.environ, "HOME": str(HOME), **env},
-                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=LOG.open("a"), text=True)
     threading.Thread(target=lambda: output.extend(line.strip() for line in app.stdout), daemon=True).start()
     time.sleep(4)
     return app
