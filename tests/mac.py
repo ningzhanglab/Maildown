@@ -209,6 +209,7 @@ def failing():
 
 
 def sleeping():
+    until(lambda: pages() == 0, 60)  # left over from the app killed before
     before = pages()
     a, draft, new, search = mailbox("/a"), mailbox("/draft"), mailbox("/new"), mailbox("/search")
     app = start(a, draft, new, search, MAILDOWN_MINUTE="3")

@@ -50,9 +50,11 @@ jobs:
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Packages
         run: |
-          (sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev xvfb xdotool) > log.txt 2>&1 || { echo "::error title=Linux packages::$(tail -5 log.txt | tr '\n' ' ')"; exit 1; }
+          (sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev xvfb xdotool fonts-noto-cjk fonts-inter) > log.txt 2>&1 || { echo "::error title=Linux packages::$(tail -5 log.txt | tr '\n' ' ')"; exit 1; }
       - name: Unit tests
         run: |
           set -o pipefail
           (cargo test --locked && node tests/ui.mjs && cargo build --locked) 2>&1 | tee log.txt || { echo "::error title=Linux build::$(grep -v Compiling log.txt | tail -12 | tr '\n' ' ')"; exit 1; }
-      - run: xvfb-run -a -s "-screen 0 1240x800x24" python3 tests/smoke.py
+      - name: End-to-end test
+        # Without the desktop services the runner announces but cannot start; waiting for them makes every launch slow.
+        run: env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR NO_AT_BRIDGE=1 xvfb-run -a -s "-screen 0 1240x800x24" python3 tests/smoke.py
