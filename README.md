@@ -41,7 +41,7 @@ Click **Add mailbox** again for your second account. If your school or Google bl
 
 - **Tell accounts apart.** Add badges to similar mailboxes and switch with `⌘1` through `⌘9`. Tuck rarely used accounts into a collapsible section at the bottom of the sidebar.
 - **Free up memory.** Idle pages go to sleep. Maildown keeps a page open when it detects a draft or an attachment download in progress.
-- **Keep sign-ins on your Mac.** Maildown doesn’t read or store passwords or collect usage statistics. Lock your screen if you share your Mac.
+- **Keep sign-ins on your Mac.** Maildown doesn’t read or store passwords or collect usage statistics. Once a day it asks GitHub whether a new version is out and shows a line in the sidebar if so; turn this off in the **Maildown** menu. Lock your screen if you share your Mac.
 
 Each inbox stays separate. Maildown doesn’t combine inboxes, search across accounts, offer offline reading or send new-mail alerts.
 

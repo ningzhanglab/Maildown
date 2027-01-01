@@ -84,6 +84,11 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", f"http://localhost:{server.server_port}/school")
             self.end_headers()
             return
+        if self.path == "/release":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"tag_name": "v9999.1.0", "html_url": "https://example.com/not-this"}')
+            return
         if self.path == "/silent" and len(hits["/silent"]) == 1:
             time.sleep(12)  # the first try gets no answer, the next one works
         self.send_response(404 if self.path == "/favicon.ico" else 200)
@@ -537,6 +542,26 @@ do(app, "quit", wait=0)
 check("a page that does not answer counts as unfinished", not quits(app, 5) and output[-1] == "QUIT 1", output[-2:])
 app.kill()
 app.wait()
+
+# New versions.
+releases = dict(MAILDOWN_RELEASES=f"http://127.0.0.1:{server.server_port}/release", MAILDOWN_MINUTE="3")
+app = run(home, **releases)
+check("a new version is found", config()["latest"] == "9999.1.0", config())
+click(60, 742)
+check("the notice opens the download page", output[-1] == "OUTSIDE https://github.com/ningzhanglab/Maildown/releases/latest", output[-2:])
+stop(app)
+app = start(**releases)
+time.sleep(3)
+check("it asks once a day at most", len(hits["/release"]) == 1, hits["/release"])
+do(app, "checkUpdates")
+check("unless you ask it to", len(hits["/release"]) == 2, hits["/release"])
+do(app, "autoUpdates")
+stop(app)
+(DATA / "mailboxes.json").write_text(json.dumps(config() | dict(checked=0)))
+app = start(**releases)
+time.sleep(3)
+check("it never asks when that is turned off", len(hits["/release"]) == 2, hits["/release"])
+stop(app)
 
 # The settings file.
 app = run(home, searched)

@@ -5,6 +5,7 @@ mod mac;
 mod popup;
 mod sites;
 mod storage;
+mod updates;
 
 use std::{
     cell::Cell,
@@ -93,6 +94,11 @@ struct Config {
     rare_open: bool,
     /// "zh" 或 "en"；空表示跟随系统。
     lang: Option<String>,
+    /// 不自动检查新版本。
+    no_updates: bool,
+    /// 上次查到结果的时间（1970 年以来的秒数），以及当时的最新版本。
+    checked: u64,
+    latest: String,
 }
 
 #[derive(Default)]
@@ -166,6 +172,8 @@ enum Msg {
     Native(usize, mac::Notice),
     /// 网页声明的图标地址。
     IconUrl(Uuid, String),
+    /// 查到的最新版本；是否由用户主动检查。
+    Latest(Option<String>, bool),
     /// 图标已存好。
     Icon(Uuid),
     #[cfg(target_os = "macos")]
@@ -201,6 +209,8 @@ struct App {
     /// 已删除的邮箱还开着浏览器窗口，登录数据暂时清不掉。
     browser_open: bool,
     quitting: Quitting,
+    /// 在这之前不再自动检查新版本。
+    next_check: u64,
     dir: PathBuf,
     agent: String,
     system_zh: bool,
@@ -647,11 +657,24 @@ impl App {
         if let Some(ui) = &self.ui { let _ = ui.focus(); }
     }
 
+    /// 查有没有新版本。自动检查每天最多一次。
+    fn check_updates(&mut self, asked: bool) {
+        let now = updates::now();
+        // 时钟往回调过时，也重新检查。
+        let recent = now.checked_sub(self.config.checked).is_some_and(|t| t < updates::EVERY);
+        if !asked && (self.config.no_updates || recent || now < self.next_check) { return }
+        let Some(url) = updates::source() else { return };
+        self.next_check = now + updates::RETRY;
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || { let _ = proxy.send_event(Msg::Latest(updates::latest(&url), asked)); });
+    }
+
     /// 定时检查。平时切换邮箱、关闭弹窗、下载完成时会马上检查，这里负责到时间的。
     fn tick(&mut self) {
         self.look();
         self.doze();
         if !self.config.pending_delete.is_empty() { self.purge() }
+        if !self.hidden { self.check_updates(false) }
         // 窗口关着、邮箱都休眠了，界面也不必留着。界面要在网页下层，所以还有网页时不能重建。
         if self.hidden && !self.covered && self.views.is_empty() && self.ui.is_some() && self.away.is_some_and(|t| t.elapsed() >= Self::scaled(SOON)) {
             if let Some(ui) = self.ui.take() { Self::end(ui) }
@@ -934,6 +957,14 @@ impl App {
                 #[cfg(target_os = "macos")]
                 self.install_menu();
             }
+            "checkUpdates" => { self.reveal(); self.check_updates(true) }
+            "autoUpdates" => {
+                self.config.no_updates = !self.config.no_updates;
+                self.save();
+                #[cfg(target_os = "macos")]
+                self.install_menu();
+            }
+            "download" => open_outside(updates::PAGE),
             "drag" => { let _ = self.window.drag_window(); }
             "zoom" => self.window.set_maximized(!self.window.is_maximized()),
             "browser" => self.open_in_browser()?,
@@ -966,7 +997,7 @@ impl App {
             v["rejected"] = json!(s.is_some_and(|s| s.rejected));
             v
         }).collect();
-        let state = json!({ "items": items, "selected": self.config.selected, "covered": self.covered, "collapsed": self.config.collapsed, "width": self.width(), "rareOpen": self.config.rare_open, "lang": if self.zh() { "zh" } else { "en" }, "error": error, "note": note, "problem": problem, "quit": self.quitting.asking.then_some(&self.quitting.found) });
+        let state = json!({ "items": items, "selected": self.config.selected, "covered": self.covered, "collapsed": self.config.collapsed, "width": self.width(), "rareOpen": self.config.rare_open, "lang": if self.zh() { "zh" } else { "en" }, "error": error, "note": note, "problem": problem, "update": updates::newer(&self.config.latest).then_some(&self.config.latest), "quit": self.quitting.asking.then_some(&self.quitting.found) });
         if let Some(ui) = &self.ui { let _ = ui.evaluate_script(&format!("window.update&&update({state})")); }
     }
 
@@ -985,7 +1016,7 @@ impl App {
 
     #[cfg(target_os = "macos")]
     fn install_menu(&mut self) {
-        match build_menu(self.zh(), self.config.lang.as_deref()) {
+        match build_menu(self.zh(), self.config.lang.as_deref(), !self.config.no_updates) {
             Ok(menu) => { menu.init_for_nsapp(); self.menu = Some(menu) }
             Err(e) => eprintln!("菜单：{e}"),
         }
@@ -1071,6 +1102,13 @@ impl App {
                 self.doze();
                 note = Some(json!([if ok { "downloaded" } else { "downloadFailed" }, name]));
             }
+            Msg::Latest(found, asked) => {
+                if let Some(version) = &found {
+                    (self.config.checked, self.config.latest) = (updates::now(), version.clone());
+                    self.save();
+                }
+                if asked { note = Some(json!([match &found { None => "updateFailed", Some(v) if updates::newer(v) => "updateFound", _ => "upToDate" }, ""])) }
+            }
             Msg::IconUrl(id, url) => { self.fetch_icon(id, url); return }
             Msg::Icon(id) => if self.item(id).is_some() { *self.icons.entry(id).or_default() += 1 } else { self.drop_icon(id) },
             #[cfg(target_os = "macos")]
@@ -1103,7 +1141,7 @@ fn browser_running(profile: &std::path::Path) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn build_menu(zh: bool, lang: Option<&str>) -> muda::Result<muda::Menu> {
+fn build_menu(zh: bool, lang: Option<&str>, auto: bool) -> muda::Result<muda::Menu> {
     use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem as P, Submenu};
     let t = |cn: &'static str, en: &'static str| if zh { cn } else { en };
     let item = |id: &str, text: &str, key: &str| MenuItem::with_id(id, text, true, key.parse().ok());
@@ -1113,7 +1151,9 @@ fn build_menu(zh: bool, lang: Option<&str>) -> muda::Result<muda::Menu> {
         &pick("lang-zh", "中文", lang == Some("zh")), &pick("lang-en", "English", lang == Some("en")),
     ])?;
     let app = Submenu::with_items("Maildown", true, &[
-        &P::about(Some(t("关于 Maildown", "About Maildown")), None), &P::separator(), &language, &P::separator(),
+        &P::about(Some(t("关于 Maildown", "About Maildown")), None),
+        &item("checkUpdates", t("检查新版本", "Check for Updates"), ""), &pick("autoUpdates", t("每天自动检查新版本", "Check for Updates Daily"), auto),
+        &P::separator(), &language, &P::separator(),
         &P::hide(Some(t("隐藏 Maildown", "Hide Maildown"))), &P::hide_others(Some(t("隐藏其他", "Hide Others"))), &P::separator(),
         // 不用系统自带的退出项，它会直接退出，来不及检查没写完的内容。
         &item("quit", t("退出 Maildown", "Quit Maildown"), "CmdOrCtrl+Q"),
@@ -1184,7 +1224,7 @@ fn main() {
     let agent = user_agent();
     let popups = Popups::new((*event_loop).clone(), proxy.clone(), agent.clone());
     let mut app = App {
-        window, proxy: proxy.clone(), ui: None, views: HashMap::new(), status: HashMap::new(), config, storage, opened: HashSet::new(), browser_open: false, quitting: Quitting::default(), dir, agent, covered: false, notice: false,
+        window, proxy: proxy.clone(), ui: None, views: HashMap::new(), status: HashMap::new(), config, storage, opened: HashSet::new(), browser_open: false, quitting: Quitting::default(), next_check: 0, dir, agent, covered: false, notice: false,
         system_zh: system_is_chinese(), popups, hidden: false, away: None, watch: Arc::default(),
         #[cfg(debug_assertions)]
         occluded: false,

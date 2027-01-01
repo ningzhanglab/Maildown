@@ -32,6 +32,7 @@ PAGES = {
     "/new": "<title>New</title><div contenteditable style='width:500px;height:300px'></div>",
     "/search": "<title>Search</title><input aria-label='Search mail' value='budget'>",
     "/done": "<title>Done</title><script>setTimeout(() => window.close(), 1500)</script>",
+    "/release": '{"tag_name": "v9999.1.0"}',
     "/bridge": "<title>Bridge</title><script>fetch('/bridge-' + typeof window.ipc)</script>",
 }
 hits, output, failures = {}, [], []
@@ -258,7 +259,17 @@ def quitting():
     stop(app)
 
 
-for group in (sign_ins, links, failing, sleeping, quitting):
+def updates():
+    app = start(mailbox("/a"), MAILDOWN_RELEASES=BASE + "/release", MAILDOWN_MINUTE="3")
+    check("a new version is found", until(lambda: config()["latest"] == "9999.1.0"), config())
+    time.sleep(1)
+    shot("new-version")
+    check("the notice opens the download page", press(app, "Version 9999.1.0 is out")
+          and until(lambda: output[-1] == "OUTSIDE https://github.com/ningzhanglab/Maildown/releases/latest", 5), output[-3:])
+    stop(app)
+
+
+for group in (sign_ins, links, failing, sleeping, quitting, updates):
     try:
         group()
     except Exception:

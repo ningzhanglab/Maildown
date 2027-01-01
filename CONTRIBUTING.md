@@ -35,6 +35,15 @@ The app is written to `dist/Maildown.app`. `scripts/cross-build.sh` builds the s
 
 The app was first called MailShelf. Its settings folder (`~/Library/Application Support/MailShelf`) and bundle identifier keep that name on purpose, because changing them would lose existing mailboxes and sign-ins.
 
+## Releasing
+
+Only a maintainer decides when to release.
+
+1. In a pull request, set the version in `Cargo.toml`, `Cargo.lock` and `mac/Info.plist`, and rename `## Unreleased` in `CHANGELOG.md` to `## [version] - YYYY-MM-DD` with a new, empty `## Unreleased` above it. `python3 scripts/release-notes.py` tells you if something is missing.
+2. Merge it, then open **Actions → Release → Run workflow** on `main`, or push a tag such as `v2.10.0`.
+
+GitHub then runs all tests, builds the app on a Mac and publishes it. Nothing is published if a test fails or the version already exists.
+
 ## Project-specific checks
 
 The end-to-end test runs on Linux, because the same code also builds against WebKitGTK. On Ubuntu 24.04:

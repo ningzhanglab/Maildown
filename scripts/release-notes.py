@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Check that a version is ready to release and print its notes: scripts/release-notes.py 2.10.0
+
+The version must be the same in Cargo.toml, Cargo.lock and mac/Info.plist, and CHANGELOG.md
+must have a dated section for it, `## [2.10.0] - YYYY-MM-DD`.
+"""
+import plistlib
+import re
+import sys
+import tomllib
+from pathlib import Path
+
+root = Path(__file__).resolve().parents[1]
+version = sys.argv[1].removeprefix("v") if len(sys.argv) > 1 and sys.argv[1] else tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"]
+plist = plistlib.loads((root / "mac/Info.plist").read_bytes())
+found = {
+    "Cargo.toml": tomllib.loads((root / "Cargo.toml").read_text())["package"]["version"],
+    "Cargo.lock": next(p["version"] for p in tomllib.loads((root / "Cargo.lock").read_text())["package"] if p["name"] == "maildown"),
+    "mac/Info.plist": plist["CFBundleShortVersionString"],
+    "mac/Info.plist (CFBundleVersion)": plist["CFBundleVersion"],
+}
+wrong = [f"{name} says {value}" for name, value in found.items() if value != version]
+if wrong:
+    sys.exit(f"Not ready to release {version}: {'; '.join(wrong)}")
+section = re.search(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d\d-\d\d\n(.*?)(?=^## |\Z)", (root / "CHANGELOG.md").read_text(), re.M | re.S)
+if not section or not section[1].strip():
+    sys.exit(f"Not ready to release {version}: CHANGELOG.md has no dated section for it")
+print("For Macs with Apple silicon and macOS 14 or later. Download the Maildown ZIP below; the source code files are not the app.")
+print("The app is not notarized by Apple, so see the README for how to open it the first time.\n")
+print(section[1].strip())
