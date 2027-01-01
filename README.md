@@ -15,6 +15,7 @@ It is a focused browser, not a mail client: there is no combined inbox, search a
 - A collapsed sidebar with icons only, where you can give each mailbox its own badge
 - Rename a mailbox by double-clicking it, or a group by clicking its title
 - Links and jumps to other websites open in your default browser
+- Mailboxes marked as rarely used wait in a folded section at the bottom of the sidebar
 - Mailboxes you are not using go to sleep to free memory
 - English and Chinese, following the system language or set from the menu
 - Light and dark appearance
@@ -57,9 +58,12 @@ Each open mailbox is a full web page and can use several hundred MB. To free tha
 |---|---|
 | The one you viewed last | 5 minutes |
 | Ones you viewed earlier | 1 minute |
+| Ones marked as rarely used in mailbox settings, after you switch away | Up to 20 seconds |
 | Any you are not viewing, when the Mac is short of memory | Up to 20 seconds |
 | The current one, after you close the window | 1 minute |
 | The current one, while the window is minimized or fully covered | 10 minutes |
+
+Mailboxes you have not opened since launch are not loaded at all, and Maildown never checks for new mail in the background.
 
 A sleeping mailbox loads again when you open it, which takes a few seconds. You stay signed in.
 

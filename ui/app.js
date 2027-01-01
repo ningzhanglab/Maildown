@@ -4,6 +4,7 @@ const TEXT = {
   zh: {
     add: '添加邮箱', back: '后退', reload: '刷新', settings: '邮箱设置', collapse: '收起侧边栏', expand: '展开侧边栏', mailboxes: '邮箱',
     kind: '类型', work: '工作 Outlook', outlook: '个人 Outlook', custom: '其他', url: '网址', name: '名称', group: '分类', color: '标记色', order: '顺序', badge: '角标', badgeHint: '收起侧边栏时显示在图标右下角，最多两个字。留空时，图标相同的邮箱会自动标记。',
+    rare: '不常用', rareHint: '移到侧边栏底部，切走后马上休眠，节省内存。',
     chrome: '改用 Chrome 打开', chromeHint: '软件里登录不了时再勾选，会打开单独的窗口。',
     save: '保存', addShort: '添加', cancel: '取消', up: '上移', down: '下移', remove: '删除', removeSure: '确认删除',
     removeHint: '将移除这个邮箱，并清除本机的登录状态。邮件不受影响。',
@@ -20,6 +21,7 @@ const TEXT = {
   en: {
     add: 'Add mailbox', back: 'Back', reload: 'Reload', settings: 'Mailbox settings', collapse: 'Collapse sidebar', expand: 'Expand sidebar', mailboxes: 'Mailboxes',
     kind: 'Type', work: 'Work Outlook', outlook: 'Personal Outlook', custom: 'Other', url: 'Address', name: 'Name', group: 'Group', color: 'Marker', order: 'Order', badge: 'Badge', badgeHint: 'Shown on the icon when the sidebar is collapsed, up to 2 characters. Leave empty to mark only mailboxes with the same icon.',
+    rare: 'Rarely used', rareHint: 'Moves to the bottom of the sidebar and sleeps when you switch away.',
     chrome: 'Open in Chrome instead', chromeHint: 'Use this if you can’t sign in here. Opens a separate window.',
     save: 'Save', addShort: 'Add', cancel: 'Cancel', up: 'Move up', down: 'Move down', remove: 'Delete', removeSure: 'Confirm delete',
     removeHint: 'This removes the mailbox and signs it out on this Mac. Your mail is not affected.',
@@ -105,8 +107,15 @@ function render() {
 }
 function renderList() {
   const focused = document.activeElement?.dataset?.id
-  const groups = [...new Set(state.items.map((m) => m.group))]
-  $('list').replaceChildren(...groups.flatMap((g) => [heading(g), ...state.items.filter((m) => m.group === g).map(row)]))
+  const usual = state.items.filter((m) => !m.rare)
+  const rare = state.items.filter((m) => m.rare)
+  const groups = [...new Set(usual.map((m) => m.group))]
+  // 折叠时只留下正在看的那个。
+  $('rare').hidden = !rare.length
+  $('rareToggle').ariaExpanded = String(state.rareOpen)
+  tip($('rareToggle'), 'rare')
+  $('rareList').replaceChildren(...rare.filter((m) => state.rareOpen || m.id === state.selected).map(row))
+  $('list').replaceChildren(...groups.flatMap((g) => [heading(g), ...usual.filter((m) => m.group === g).map(row)]))
   if (focused) document.querySelector(`[data-id="${focused}"]`)?.focus()
 }
 function heading(g) {
@@ -220,6 +229,7 @@ window.openForm = (item) => {
     input('group').value = groupName(item.group)
     input('badge').value = item.badge
     input('url').value = item.type === 'custom' ? item.url : ''
+    input('rare').checked = item.rare
     input('browser').checked = item.mode === 'browser'
   }
   const groups = [...new Set(['工作', '个人', ...state.items.map((m) => m.group)])]
@@ -239,11 +249,12 @@ form.addEventListener('submit', (e) => {
   e.preventDefault()
   $('error').textContent = ''
   const v = (n) => input(n).value
-  const data = { type: v('type'), url: v('url'), name: v('name'), group: v('group'), color: v('color'), badge: short(v('badge')), mode: input('browser').checked ? 'browser' : 'inside' }
+  const data = { type: v('type'), url: v('url'), name: v('name'), group: v('group'), color: v('color'), badge: short(v('badge')), rare: input('rare').checked, mode: input('browser').checked ? 'browser' : 'inside' }
   send(editing ? 'update' : 'add', editing ? { id: editing, ...data } : data)
 })
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !form.hidden && !e.isComposing) closeForm() })
-$('list').addEventListener('mousedown', () => { pressed = true })
+for (const list of ['list', 'rareList']) $(list).addEventListener('mousedown', () => { pressed = true })
+$('rareToggle').onclick = () => send('rareOpen', !state.rareOpen)
 window.addEventListener('mouseup', () => setTimeout(() => { if (pressed) { pressed = false; render() } }))
 $('collapse').onclick = () => send('collapse')
 $('cancel').onclick = closeForm

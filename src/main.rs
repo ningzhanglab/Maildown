@@ -63,6 +63,9 @@ struct Mailbox {
     /// 收起侧边栏时图标右下角的字；空表示自动。
     #[serde(default)]
     badge: String,
+    /// 不常用：排在侧边栏底部，切走后马上休眠。
+    #[serde(default)]
+    rare: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -73,6 +76,8 @@ struct Config {
     pending_delete: Vec<Uuid>,
     size: Option<(f64, f64)>,
     collapsed: bool,
+    /// 侧边栏底部的“不常用”已展开。
+    rare_open: bool,
     /// "zh" 或 "en"；空表示跟随系统。
     lang: Option<String>,
 }
@@ -217,6 +222,7 @@ fn clean(id: Uuid, v: &Value) -> Result<Mailbox, String> {
         color: if color_ok { color } else { "#5b7f9c".into() },
         mode: if v["mode"] == "browser" { "browser".into() } else { "inside".into() },
         badge: text("badge", 16),
+        rare: v["rare"] == true,
     })
 }
 
@@ -489,8 +495,10 @@ impl App {
             if self.covered { return false }
             (self.away, if self.hidden { SOON } else { AWAY })
         } else {
-            let newer = |other: &Uuid| *other != id && self.config.selected != Some(*other) && self.status.get(other).is_some_and(|o| o.left > s.left);
-            let limit = if Self::pressed() { Duration::ZERO } else if self.hidden || self.views.keys().any(newer) { SOON } else { RECENT };
+            let rare = |id: Uuid| self.item(id).is_some_and(|m| m.rare);
+            // 看一眼不常用的邮箱，不影响最近常用的那个。
+            let newer = |other: &Uuid| *other != id && !rare(*other) && self.config.selected != Some(*other) && self.status.get(other).is_some_and(|o| o.left > s.left);
+            let limit = if rare(id) || Self::pressed() { Duration::ZERO } else if self.hidden || self.views.keys().any(newer) { SOON } else { RECENT };
             (s.left, limit)
         };
         since.is_some_and(|t| t.elapsed() >= Self::scaled(limit))
@@ -668,9 +676,11 @@ impl App {
     fn move_by(&mut self, id: Uuid, step: i64) {
         let items = &mut self.config.items;
         let Some(from) = items.iter().position(|m| m.id == id) else { return };
-        let group = items[from].group.clone();
-        let to = if step < 0 { items[..from].iter().rposition(|m| m.group == group) }
-            else { items[from + 1..].iter().position(|m| m.group == group).map(|i| from + 1 + i) };
+        // “不常用”里不分组。
+        let (group, rare) = (items[from].group.clone(), items[from].rare);
+        let near = |m: &Mailbox| m.rare == rare && (rare || m.group == group);
+        let to = if step < 0 { items[..from].iter().rposition(near) }
+            else { items[from + 1..].iter().position(near).map(|i| from + 1 + i) };
         if let Some(to) = to { items.swap(from, to); self.save(); }
     }
 
@@ -678,8 +688,9 @@ impl App {
     #[cfg(target_os = "macos")]
     fn nth(&self, n: usize) -> Option<Uuid> {
         let mut groups: Vec<&str> = vec![];
-        for m in &self.config.items { if !groups.contains(&m.group.as_str()) { groups.push(&m.group) } }
-        groups.iter().flat_map(|g| self.config.items.iter().filter(move |m| m.group == *g)).nth(n).map(|m| m.id)
+        let (rare, usual): (Vec<&Mailbox>, Vec<&Mailbox>) = self.config.items.iter().partition(|m| m.rare);
+        for m in &usual { if !groups.contains(&m.group.as_str()) { groups.push(&m.group) } }
+        groups.iter().flat_map(|g| usual.iter().filter(move |m| m.group == *g)).chain(&rare).nth(n).map(|m| m.id)
     }
 
     fn act(&mut self, name: &str, arg: &Value) -> Result<(), String> {
@@ -743,6 +754,7 @@ impl App {
             "enter" => self.enter_page(),
             "cover" => { self.covered = arg == true; self.layout(); if self.covered && let Some(ui) = &self.ui { let _ = ui.focus(); } }
             "collapse" => { self.config.collapsed = !self.config.collapsed; self.save(); self.layout() }
+            "rareOpen" => { self.config.rare_open = arg == true; self.save() }
             "lang" => {
                 self.config.lang = arg.as_str().filter(|l| ["zh", "en"].contains(l)).map(str::to_owned);
                 self.save();
@@ -778,7 +790,7 @@ impl App {
             v["rejected"] = json!(s.is_some_and(|s| s.rejected));
             v
         }).collect();
-        let state = json!({ "items": items, "selected": self.config.selected, "covered": self.covered, "collapsed": self.config.collapsed, "lang": if self.zh() { "zh" } else { "en" }, "error": error, "note": note });
+        let state = json!({ "items": items, "selected": self.config.selected, "covered": self.covered, "collapsed": self.config.collapsed, "rareOpen": self.config.rare_open, "lang": if self.zh() { "zh" } else { "en" }, "error": error, "note": note });
         if let Some(ui) = &self.ui { let _ = ui.evaluate_script(&format!("window.update&&update({state})")); }
     }
 

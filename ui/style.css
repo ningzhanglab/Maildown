@@ -34,9 +34,13 @@ h2 .rename{width:calc(100% + 18px);height:24px;margin:-4px -9px}
 .quiet{display:flex;align-items:center;gap:10px;height:32px;padding:0 9px;border-radius:7px;color:var(--soft);text-align:left;flex:none}
 .quiet svg{width:17px;flex:none}
 #add{margin-top:6px}
-#edit{margin-top:auto}
-#note:not(:empty){margin-top:auto}
-#note:not(:empty)+#edit{margin-top:0}
+#foot{margin-top:auto;padding-top:10px;flex:none;display:flex;flex-direction:column}
+#rareList{max-height:34vh}
+#rare{margin-bottom:4px}
+#rareToggle{width:100%}
+#rareToggle svg{transition:transform .15s}
+#rareToggle[aria-expanded=true] svg{transform:rotate(90deg)}
+@media(prefers-reduced-motion:reduce){#rareToggle svg{transition:none}}
 .head button,.pair button{width:28px;height:28px;border-radius:7px;display:grid;place-items:center;color:var(--soft)}
 .head button:hover,.pair button:hover,.quiet:hover{background:var(--hover);color:var(--ink)}
 .head button:active,.pair button:active,.quiet:active{background:var(--pick)}
@@ -102,6 +106,8 @@ form footer #remove.sure{color:var(--bad)}
 .narrow .head{top:38px;right:24px}
 .narrow .head [data-do],.narrow .quiet span{display:none}
 .narrow .quiet{width:40px;height:36px;padding:0;justify-content:center}
-.narrow #note:not(:empty)+#edit{margin-top:auto}
+.narrow #foot{width:100%;align-items:center}
+.narrow #rare{width:100%;display:grid;justify-items:center}
+.narrow #rareToggle{width:40px}
 .narrow #site{left:76px}
 .narrow #note:not(:empty){position:fixed;z-index:1;left:76px;right:0;bottom:0;height:32px;margin:0;padding:0 16px;display:flex;align-items:center;background:var(--side);box-shadow:inset 0 1px var(--line);color:var(--ink)}
