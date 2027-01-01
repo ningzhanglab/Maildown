@@ -26,7 +26,7 @@ use uuid::Uuid;
 
 use crate::{
     LOGIN_GRACE, Msg, TOUCHED, free_path, open_outside,
-    sites::{Place, host, place, popup_stays},
+    sites::{Place, host, looks_like_sign_in, place, popup_stays},
 };
 
 type LoginSeen = Rc<Cell<Option<Instant>>>;
@@ -144,8 +144,9 @@ wrap_app! {
             let ours = "SpareRendererForSitePerProcess,Translate,MediaRouter,OptimizationHints,GlobalMediaControls";
             let all = if theirs.is_empty() { ours.to_string() } else { format!("{theirs},{ours}") };
             line.append_switch_with_value(Some(&off), Some(&all.as_str().into()));
-            // 自动测试的机器上没有人能解锁钥匙串。
-            if cfg!(debug_assertions) { line.append_switch(Some(&"use-mock-keychain".into())) }
+            // 不用系统钥匙串，免得每次更新都要输密码：软件没有开发者签名，系统每次都把它当成新软件。
+            // 代价是登录数据只受账户文件权限保护，不再另外加密，与用 WebKit 的版本相同。
+            line.append_switch(Some(&"use-mock-keychain".into()));
         }
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> { Some(Process::new()) }
     }
@@ -255,6 +256,8 @@ struct Inner {
     visible: Cell<bool>,
     closing: Cell<bool>,
     failed: Cell<bool>,
+    /// 下一个弹窗是登录页打开的。
+    from_sign_in: Cell<bool>,
     popups: RefCell<HashMap<i32, Popup>>,
     downloads: RefCell<HashMap<u32, String>>,
     answers: RefCell<HashMap<String, Answer>>,
@@ -272,6 +275,11 @@ fn view_of(browser: &Browser) -> Option<*mut AnyObject> {
 impl Shared {
     fn send(&self, msg: Msg) { let _ = self.0.proxy.send_event(msg); }
     fn signing_in(&self) -> bool { self.0.login_seen.get().is_some_and(|t| t.elapsed() < LOGIN_GRACE) }
+    /// 当前显示的已不是邮箱，而是登录途中的页面。
+    fn past_mail(&self, browser: &Browser) -> bool {
+        let url = browser.main_frame().map(|f| owned(&f.url())).unwrap_or_default();
+        !host(&url).is_empty() && place(&url, &self.0.home) != Place::Mail
+    }
     fn is_popup(&self, browser: &Browser) -> bool { self.0.popups.borrow().contains_key(&browser.identifier()) }
 
     /// 把网页摆到该在的位置。
@@ -327,13 +335,16 @@ wrap_life_span_handler! {
 
     impl LifeSpanHandler {
         fn on_before_popup(
-            &self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _popup_id: i32, target_url: Option<&CefString>,
+            &self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _popup_id: i32, target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>, _target_disposition: WindowOpenDisposition, _user_gesture: i32,
             popup_features: Option<&PopupFeatures>, window_info: Option<&mut WindowInfo>, _client: Option<&mut Option<Client>>,
             _settings: Option<&mut BrowserSettings>, _extra_info: Option<&mut Option<DictionaryValue>>, _no_javascript_access: Option<&mut i32>,
         ) -> i32 {
             let url = text(target_url);
-            if !popup_stays(&url, &self.page.0.home) { open_outside(&url); return 1 }
+            // 学校和公司的登录页自己弹出的窗口，例如二次验证，也要留下，否则登录无法完成。
+            let from_sign_in = browser.is_some_and(|b| self.page.past_mail(b)) && (url.is_empty() || url == "about:blank" || url.starts_with("https:"));
+            self.page.0.from_sign_in.set(from_sign_in);
+            if !from_sign_in && !popup_stays(&url, &self.page.0.home) { open_outside(&url); return 1 }
             if let Some(info) = window_info {
                 info.runtime_style = RuntimeStyle::ALLOY;
                 let size = |set: Option<(i32, i32)>, least: i32, usual: i32| set.filter(|s| s.0 != 0).map_or(usual, |s| s.1.max(least));
@@ -351,7 +362,7 @@ wrap_life_span_handler! {
             OPEN.fetch_add(1, Ordering::SeqCst);
             let page = &self.page.0;
             if browser.is_popup() != 0 {
-                page.popups.borrow_mut().insert(browser.identifier(), Popup { browser: browser.clone(), place: None, site: String::new(), title: String::new(), fresh: true });
+                page.popups.borrow_mut().insert(browser.identifier(), Popup { browser: browser.clone(), place: None, site: String::new(), title: String::new(), fresh: !page.from_sign_in.take() });
             } else {
                 *page.browser.borrow_mut() = Some(browser.clone());
                 self.page.settle();
@@ -445,7 +456,7 @@ wrap_request_handler! {
     struct Requests { page: Shared }
 
     impl RequestHandler {
-        fn on_before_browse(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _user_gesture: i32, _is_redirect: i32) -> i32 {
+        fn on_before_browse(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _user_gesture: i32, is_redirect: i32) -> i32 {
             let (Some(browser), Some(frame), Some(request)) = (browser, frame, request) else { return 0 };
             let url = owned(&request.url());
             let inside = ["http:", "https:", "about:", "blob:", "data:"].iter().any(|p| url.starts_with(p));
@@ -453,7 +464,9 @@ wrap_request_handler! {
             if place(&url, "") == Place::Login { self.page.0.login_seen.set(Some(Instant::now())) }
             if frame.is_main() == 0 { return 0 }
             // 学校和公司的登录页要能联系本机的验证软件，例如 Okta Verify。只放行登录途中经过的网站，只放行这一项。
-            if url.starts_with("https:") && place(&url, &self.page.0.home) != Place::Mail && self.page.signing_in() && let Some(context) = browser.host().and_then(|h| h.request_context()) {
+            if url.starts_with("https:") && place(&url, &self.page.0.home) != Place::Mail
+                && (self.page.signing_in() || looks_like_sign_in(&url) || (!self.page.is_popup(browser) && (is_redirect != 0 || self.page.past_mail(browser))))
+                && let Some(context) = browser.host().and_then(|h| h.request_context()) {
                 let site = CefString::from(format!("https://{}/", host(&url)).as_str());
                 context.set_content_setting(Some(&site), Some(&site), ContentSettingTypes::LOOPBACK_NETWORK, ContentSettingValues::ALLOW);
             }
@@ -535,7 +548,7 @@ impl Page {
     pub fn open(window: &AppWindow, dir: &Path, id: Uuid, home: String, url: String, login_seen: LoginSeen, proxy: EventLoopProxy<Msg>, bounds: wry::Rect) -> Self {
         let shared = Shared(Rc::new(Inner {
             id, home, login_seen, proxy, parent: window.ns_view().cast(),
-            browser: RefCell::default(), frame: Cell::new(frame(bounds)), visible: Cell::new(true), closing: Cell::new(false), failed: Cell::new(false),
+            browser: RefCell::default(), frame: Cell::new(frame(bounds)), visible: Cell::new(true), closing: Cell::new(false), failed: Cell::new(false), from_sign_in: Cell::new(false),
             popups: RefCell::default(), downloads: RefCell::default(), answers: RefCell::default(),
         }));
         let (page, cache) = (shared.clone(), profile(dir, id));

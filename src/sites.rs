@@ -30,6 +30,23 @@ pub fn place(url: &str, home: &str) -> Place {
     if sibling || NEAR_HOSTS.contains(&h.as_str()) { Place::Near } else { Place::Elsewhere }
 }
 
+/// 学校和公司常用的登录服务。
+const SIGN_IN_SERVICES: &[&str] = &[
+    "okta.com", "oktapreview.com", "okta-emea.com", "onelogin.com", "duosecurity.com", "pingone.com", "pingidentity.com",
+    "auth0.com", "jumpcloud.com", "rippling.com", "b2clogin.com", "ciamlogin.com",
+];
+
+/// 看起来是学校或公司的登录页，例如 `sso.example.edu`、`example.okta.com` 或 `example.edu/adfs/ls`。
+/// 只用来决定从邮箱跳过去时要不要留在原处，不代表它可信：顶部会一直显示它的域名。
+pub fn looks_like_sign_in(url: &str) -> bool {
+    let Ok(url) = url::Url::parse(url) else { return false };
+    let Some(host) = url.host_str().filter(|_| url.scheme() == "https") else { return false };
+    let label = host.split('.').next().unwrap_or_default();
+    SIGN_IN_SERVICES.iter().any(|s| host.strip_suffix(s).is_some_and(|rest| rest.ends_with('.')))
+        || ["sso", "login", "signin", "signon", "logon", "weblogin", "idp", "adfs", "sts", "auth", "shibboleth", "shib", "cas"].contains(&label)
+        || ["/adfs/", "/idp/", "/cas/", "/saml", "/simplesaml/", "/shibboleth"].iter().any(|p| url.path().to_ascii_lowercase().starts_with(p))
+}
+
 /// 弹窗是否留在软件里。
 pub fn popup_stays(url: &str, home: &str) -> bool {
     url.is_empty() || url == "about:blank" || matches!(place(url, home), Place::Mail | Place::Login)
@@ -50,6 +67,8 @@ mod tests {
         let school = "https://mail.example.edu/";
         assert_eq!(place("https://sso.example.edu/", school), Place::Near);
         assert_eq!(place("https://badexample.edu/", school), Place::Elsewhere);
+        for url in ["https://sso.example.edu/x", "https://example.okta.com/app", "https://example.edu/adfs/ls/?a=1", "https://example.edu/idp/profile"] { assert!(looks_like_sign_in(url), "{url}") }
+        for url in ["http://sso.example.edu/", "https://okta.com.evil.example/", "https://notokta.com/", "https://www.example.edu/news/sso", "https://forms.office.com/"] { assert!(!looks_like_sign_in(url), "{url}") }
         assert!(popup_stays("about:blank", outlook) && !popup_stays("https://docs.google.com/", outlook));
     }
 }

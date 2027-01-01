@@ -21,7 +21,7 @@ use std::{
 };
 
 use popup::{PopupEvent, Popups};
-use sites::{Place, host, place};
+use sites::{Place, host, looks_like_sign_in, place};
 use storage::Storage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -816,7 +816,7 @@ impl App {
         let bounced = s.handed_off.as_ref().is_some_and(|(t, to)| *to == site && t.elapsed() < HANDOFF_GAP)
             && s.returned.is_none_or(|t| t.elapsed() < BOUNCE);
         // 从邮箱里跳去别的网站才转交。登录途中经过的学校登录页必须留下，否则登录无法完成。
-        if now == Place::Elsewhere && s.place == Some(Place::Mail) && !signing_in && !bounced {
+        if now == Place::Elsewhere && s.place == Some(Place::Mail) && !signing_in && !bounced && !looks_like_sign_in(url) {
             (s.handed_off, s.returned) = (Some((Instant::now(), site)), None);
             open_outside(url);
             if let Some(view) = self.views.get(&id) {
@@ -1002,6 +1002,14 @@ impl App {
             "drag" => { let _ = self.window.drag_window(); }
             "zoom" => self.window.set_maximized(!self.window.is_maximized()),
             "browser" => self.open_in_browser()?,
+            // 软件里登录不了时，把这个邮箱改成用单独的浏览器窗口打开。
+            "useBrowser" => {
+                let Some(item) = self.current().cloned() else { return Ok(()) };
+                self.open_in_browser()?;
+                if let Some(m) = self.config.items.iter_mut().find(|m| m.id == item.id) { m.mode = "browser".into() }
+                self.close_view(item.id);
+                self.select(Some(item.id))?;
+            }
             "back" | "reload" | "home" => {
                 let Some(item) = self.current().cloned() else { return Ok(()) };
                 let failed = self.status.get(&item.id).is_some_and(|s| s.failed);

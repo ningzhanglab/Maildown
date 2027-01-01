@@ -18,7 +18,7 @@ const TEXT = {
     settingsLocked: '设置文件读不出来，这次的改动不会保存。原文件没有动，请重新打开软件再试。', settingsRestored: '设置文件坏了或不见了，已恢复上一份备份。', settingsLost: '设置文件坏了，也没有备份。坏文件已另存，需要重新添加邮箱。',
     saveFailed: '没有保存成功，请检查磁盘空间。', cleaning: '正在清除已删除邮箱的登录数据，会自动重试。', cleaningBrowser: '请关掉已删除邮箱的浏览器窗口，之后才能清除登录数据。', cleaned: '登录数据已清除。',
     update: (v) => `新版本 ${v}`, updateTip: '打开下载页面', updateFound: '有新版本，点下面那一行去下载。', upToDate: '已经是最新版本。', updateFailed: '没有查到，请稍后再试。',
-    site: '当前网站', renameName: '双击重命名', renameGroup: '重命名分类',
+    site: '当前网站', stuck: '登录不了？改用浏览器窗口', renameName: '双击重命名', renameGroup: '重命名分类',
     preset: { work: ['工作 Outlook', '工作'], outlook: ['个人 Outlook', '个人'], gmail: ['个人 Gmail', '个人'], custom: ['', '个人'] }, groups: {},
   },
   en: {
@@ -38,7 +38,7 @@ const TEXT = {
     settingsLocked: 'The settings file can’t be read, so changes won’t be saved. The file was left as is. Reopen Maildown to try again.', settingsRestored: 'The settings file was damaged or missing. The last backup was restored.', settingsLost: 'The settings file is damaged and there is no backup. A copy was kept. Add your mailboxes again.',
     saveFailed: 'Your change wasn’t saved. Check your disk space.', cleaning: 'Clearing sign-in data of the deleted mailbox. This retries by itself.', cleaningBrowser: 'Close the deleted mailbox’s browser window so its sign-in data can be cleared.', cleaned: 'Sign-in data cleared.',
     update: (v) => `Version ${v} is out`, updateTip: 'Open the download page', updateFound: 'A new version is out. Use the button below to download it.', upToDate: 'You have the latest version.', updateFailed: 'Couldn’t check. Try again later.',
-    site: 'Current site', renameName: 'Double-click to rename', renameGroup: 'Rename group',
+    site: 'Current site', stuck: 'Can’t sign in? Use a browser window', renameName: 'Double-click to rename', renameGroup: 'Rename group',
     preset: { work: ['Work Outlook', 'Work'], outlook: ['Personal Outlook', 'Personal'], gmail: ['Personal Gmail', 'Personal'], custom: ['', 'Personal'] },
     groups: { 工作: 'Work', 个人: 'Personal', 学校: 'School', 其他: 'Other' },
   },
@@ -117,6 +117,7 @@ function render() {
   $('site').hidden = !item?.site || state.covered
   $('siteLabel').textContent = t('site')
   $('siteHost').textContent = item?.site ?? ''
+  $('stuck').textContent = t('stuck')
   showNote()
   panel(item)
 }
@@ -322,6 +323,7 @@ window.addEventListener('mouseup', () => setTimeout(() => { if (pressed) { press
 $('collapse').onclick = () => send('collapse')
 $('cancel').onclick = closeForm
 $('update').onclick = () => send('download')
+$('stuck').onclick = () => send('useBrowser')
 $('add').onclick = () => openForm()
 $('edit').onclick = () => openForm(current())
 $('up').onclick = () => shift(-1)
