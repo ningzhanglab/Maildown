@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><title>Maildown</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<aside id="side">
+  <nav id="list" data-tip="mailboxes"></nav>
+  <p id="note" role="status"></p>
+  <div class="tools">
+    <button id="add" data-tip="add"><svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></svg></button>
+    <button id="collapse" data-tip="collapse"><svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.2 3v10"/></svg></button>
+    <span></span>
+    <button data-do="back" data-tip="back"><svg viewBox="0 0 16 16"><path d="M9.8 3.5 5.3 8l4.5 4.5"/></svg></button>
+    <button data-do="reload" data-tip="reload"><svg viewBox="0 0 16 16"><path d="M12.9 9.2A5 5 0 1 1 12 5.1M12.6 2.6v2.9H9.7"/></svg></button>
+    <button id="edit" data-tip="settings"><svg viewBox="0 0 16 16"><path d="M2.5 5h5M11.5 5h2M2.5 11h2M8.5 11h5"/><circle cx="9.5" cy="5" r="1.8"/><circle cx="6.5" cy="11" r="1.8"/></svg></button>
+  </div>
+</aside>
+<main>
+  <section id="panel"></section>
+  <form id="form" hidden novalidate>
+    <h1 id="formTitle"></h1>
+    <fieldset class="kinds">
+      <legend data-t="kind"></legend>
+      <label><input type="radio" name="type" value="work"><span data-t="work"></span></label>
+      <label><input type="radio" name="type" value="outlook"><span data-t="outlook"></span></label>
+      <label><input type="radio" name="type" value="gmail">Gmail</label>
+      <label><input type="radio" name="type" value="custom"><span data-t="custom"></span></label>
+    </fieldset>
+    <label class="field" id="urlField"><span data-t="url"></span><input name="url" placeholder="https://" spellcheck="false" autocomplete="off"></label>
+    <label class="field"><span data-t="name"></span><input name="name" maxlength="40" autocomplete="off"></label>
+    <label class="field"><span data-t="group"></span><input name="group" maxlength="20" autocomplete="off"></label>
+    <fieldset class="colors" id="colors"><legend data-t="color"></legend></fieldset>
+    <label class="check"><input type="checkbox" name="browser"><span><span data-t="chrome"></span><small data-t="chromeHint"></small></span></label>
+    <p id="error" role="alert"></p>
+    <footer>
+      <button type="submit" class="primary" id="save"></button>
+      <button type="button" id="cancel" data-t="cancel"></button>
+      <span id="manage"><button type="button" id="up" data-t="up"></button><button type="button" id="down" data-t="down"></button><button type="button" id="remove"></button></span>
+    </footer>
+  </form>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

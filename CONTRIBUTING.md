@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping improve this project. This file is a reusable starting point: update project-specific commands and expectations after creating a new repository.
+Thanks for helping improve this project.
 
 ## Suggest a change
 
@@ -24,4 +24,14 @@ Do not submit passwords, tokens, personal or confidential data, or material you 
 
 ## Project-specific checks
 
-Replace this section with the *actual verified* commands for this project (tests, linting, builds, notebook execution, PDF generation, etc.). Do not claim that a check exists before it has been configured.
+The end-to-end test runs on Linux, because the same code also builds against WebKitGTK. On Ubuntu 24.04:
+
+```sh
+sudo apt-get install libwebkit2gtk-4.1-dev libxdo-dev xvfb xdotool
+cargo build --locked
+xvfb-run -a -s "-screen 0 1240x800x24" python3 tests/smoke.py
+```
+
+It does not cover the Mac-only parts: menus, the Dock badge, window controls, downloads and real Outlook or Gmail sign-in. Check those by hand on a Mac and say so in the pull request.
+
+When you add interface text, add it to both `zh` and `en` in `ui/app.js`. Menu text is in `build_menu` in `src/main.rs`.
