@@ -3,7 +3,7 @@ const COLORS = ['#5b7f9c', '#b0665c', '#6b8f71', '#b08d4f', '#85719b', '#7c8288'
 const TEXT = {
   zh: {
     add: '添加邮箱', back: '后退', reload: '刷新', settings: '邮箱设置', collapse: '收起侧边栏', expand: '展开侧边栏', mailboxes: '邮箱',
-    kind: '邮箱类型', work: '学校或单位 Outlook', outlook: '个人 Outlook', custom: '其他网址', url: '网址', name: '名称', group: '分组', color: '颜色',
+    kind: '邮箱类型', work: '学校或单位 Outlook', outlook: '个人 Outlook', custom: '其他网址', url: '网址', name: '名称', group: '分类', color: '颜色',
     chrome: '改用 Chrome 打开', chromeHint: '软件里登录不了时再勾选，会打开单独的窗口。',
     save: '保存', addShort: '添加', cancel: '取消', up: '上移', down: '下移', remove: '删除', removeSure: '确认删除',
     removeHint: '将移除这个邮箱，并清除本机的登录状态。邮件不受影响。',
@@ -14,7 +14,8 @@ const TEXT = {
     needName: '请填写名称。', needUrl: '请填写完整网址，以 https:// 开头。', badUrl: '网址要以 https:// 开头，并且不能包含密码。',
     noBrowser: '没有找到 Chrome、Edge 或 Brave，请先安装其中一个。', browserFailed: '浏览器没有启动，请重试。', viewFailed: '页面无法创建，请重新打开软件。',
     downloaded: '已存到“下载”：', downloadFailed: '下载没有完成，请重试：',
-    preset: { work: ['学校邮箱', '学校'], outlook: ['个人 Outlook', '个人'], gmail: ['个人 Gmail', '个人'], custom: ['', '其他'] }, groups: {},
+    site: '当前网站', renameName: '双击重命名', renameGroup: '重命名分类',
+    preset: { work: ['工作 Outlook', '工作'], outlook: ['个人 Outlook', '个人'], gmail: ['个人 Gmail', '个人'], custom: ['', '个人'] }, groups: {},
   },
   en: {
     add: 'Add mailbox', back: 'Back', reload: 'Reload', settings: 'Mailbox settings', collapse: 'Collapse sidebar', expand: 'Expand sidebar', mailboxes: 'Mailboxes',
@@ -29,8 +30,9 @@ const TEXT = {
     needName: 'Enter a name.', needUrl: 'Enter a full web address starting with https://.', badUrl: 'The address must start with https:// and can’t contain a password.',
     noBrowser: 'Chrome, Edge or Brave wasn’t found. Install one of them first.', browserFailed: 'The browser didn’t start. Try again.', viewFailed: 'The page couldn’t be created. Reopen Maildown.',
     downloaded: 'Saved to Downloads: ', downloadFailed: 'Download didn’t finish. Try again: ',
-    preset: { work: ['School mail', 'School'], outlook: ['Personal Outlook', 'Personal'], gmail: ['Personal Gmail', 'Personal'], custom: ['', 'Other'] },
-    groups: { 学校: 'School', 个人: 'Personal', 其他: 'Other' },
+    site: 'Current site', renameName: 'Double-click to rename', renameGroup: 'Rename group',
+    preset: { work: ['Work Outlook', 'Work'], outlook: ['Personal Outlook', 'Personal'], gmail: ['Personal Gmail', 'Personal'], custom: ['', 'Personal'] },
+    groups: { 工作: 'Work', 个人: 'Personal', 学校: 'School', 其他: 'Other' },
   },
 }
 let lang = ''
@@ -48,6 +50,11 @@ let state = { items: [], selected: null }
 let editing = null // 正在编辑的邮箱 id
 let touched = false
 let noteTimer
+let enterTimer
+let noteText = ''
+let noticeShown = false
+let pressed = false // 鼠标在列表上按下还没松开；这时重画会丢掉这次点击
+let renaming = false // 正在侧边栏里改名，先不重画列表
 
 const send = (name, arg = null) => window.ipc.postMessage(JSON.stringify({ do: name, arg }))
 const current = () => state.items.find((m) => m.id === state.selected)
@@ -58,8 +65,15 @@ function el(tag, props = {}, ...kids) {
 }
 function say(text) {
   clearTimeout(noteTimer)
+  noteText = text
+  noteTimer = setTimeout(() => { noteText = ''; showNote() }, 8000)
+}
+// 侧边栏展开时提示在左下角；收起时移到窗口底部，并请主程序让出位置。
+function showNote() {
+  const text = current()?.rejected ? t('rejected') : noteText
   $('note').textContent = text
-  noteTimer = setTimeout(() => { $('note').textContent = '' }, 8000)
+  const needed = Boolean(text && state.collapsed)
+  if (needed !== noticeShown) { noticeShown = needed; send('notice', needed) }
 }
 
 // 主程序每次状态变化都会调用。
@@ -75,30 +89,87 @@ window.update = (next) => {
 }
 
 function render() {
-  const focused = document.activeElement?.dataset?.id
-  const groups = [...new Set(state.items.map((m) => m.group))]
-  $('list').replaceChildren(...groups.flatMap((g) => [el('h2', { textContent: groupName(g) }), ...state.items.filter((m) => m.group === g).map(row)]))
-  if (focused) document.querySelector(`[data-id="${focused}"]`)?.focus()
   document.body.classList.toggle('narrow', Boolean(state.collapsed))
+  if (!renaming && !pressed) renderList()
   tip($('collapse'), state.collapsed ? 'expand' : 'collapse')
   const item = current()
   document.querySelectorAll('[data-do]').forEach((b) => { b.hidden = item?.mode !== 'inside' })
   $('edit').hidden = !item
   $('panel').hidden = !form.hidden
-  if (item?.rejected) { clearTimeout(noteTimer); $('note').textContent = t('rejected') }
+  $('site').hidden = !item?.site || state.covered
+  $('siteLabel').textContent = t('site')
+  $('siteHost').textContent = item?.site ?? ''
+  showNote()
   panel(item)
+}
+function renderList() {
+  const focused = document.activeElement?.dataset?.id
+  const groups = [...new Set(state.items.map((m) => m.group))]
+  $('list').replaceChildren(...groups.flatMap((g) => [heading(g), ...state.items.filter((m) => m.group === g).map(row)]))
+  if (focused) document.querySelector(`[data-id="${focused}"]`)?.focus()
+}
+function heading(g) {
+  const b = el('button', { textContent: groupName(g), title: t('renameGroup') })
+  b.onclick = () => rename(b, groupName(g), 20, (to) => send('renameGroup', { from: g, to }))
+  return el('h2', {}, b)
+}
+// 图标相同的邮箱，用名称里第一个不同的字区分。
+function initial(m) {
+  const same = state.items.filter((x) => x.type === m.type && (m.type !== 'custom' || x.url === m.url))
+  if (same.length < 2) return ''
+  const names = same.map((x) => [...x.name])
+  let i = 0
+  while (names.every((n) => i < n.length && n[i] === names[0][i])) i++
+  return ([...m.name][i] ?? [...m.name][0]).trim().toUpperCase() || String(same.indexOf(m) + 1)
 }
 function row(m) {
   const mark = el('span', { className: 'mark' }, el('i'))
   // 网站自己的图标；取不到时只显示色点。
   if (m.icon != null) mark.prepend(el('img', { src: `/icon/${m.id}?${m.icon}`, alt: '', draggable: false, onerror: (e) => e.target.remove() }))
-  const b = el('button', { className: m.loading ? 'box loading' : 'box', title: m.name, ariaLabel: m.name }, mark, el('span', { className: 'name', textContent: m.name }))
+  const letter = state.collapsed ? initial(m) : ''
+  if (letter) { mark.lastChild.textContent = letter; mark.classList.add('lettered') }
+  const title = state.collapsed ? m.name : `${m.name}\n${t('renameName')}`
+  const b = el('button', { className: m.loading ? 'box loading' : 'box', title, ariaLabel: m.name }, mark, el('span', { className: 'name', textContent: m.name }))
   b.style.setProperty('--c', m.color)
   b.dataset.id = m.id
   b.setAttribute('aria-current', String(m.id === state.selected))
   if (m.unread) b.append(el('span', { className: 'count', textContent: m.unread > 999 ? '999+' : m.unread }))
-  b.onclick = () => { form.hidden = true; send('select', m.id) }
+  b.onclick = (e) => {
+    if (e.detail === 2 && !state.collapsed) return rename(b, m.name, 40, (name) => send('rename', { id: m.id, name }))
+    if (e.detail > 1) return
+    form.hidden = true
+    send('select', m.id)
+    clearTimeout(enterTimer)
+    enterTimer = setTimeout(() => send('enter'), 500)
+  }
   return b
+}
+// 就地改名：回车或点别处保存，Esc 取消。
+function rename(node, value, max, save) {
+  if (renaming) return
+  renaming = true
+  clearTimeout(enterTimer)
+  send('focus')
+  const box = el('input', { className: 'rename', value, maxLength: max, ariaLabel: t('name') })
+  let over = false
+  const finish = (keep) => {
+    if (over) return
+    over = true
+    renaming = false
+    const next = box.value.trim()
+    if (keep && next && next !== value) save(next)
+    renderList()
+  }
+  box.onkeydown = (e) => {
+    e.stopPropagation()
+    if (e.isComposing || e.keyCode === 229) return
+    if (e.key === 'Enter') finish(true)
+    if (e.key === 'Escape') finish(false)
+  }
+  box.onblur = () => finish(true)
+  node.replaceWith(box)
+  box.focus()
+  box.select()
 }
 function panel(item) {
   const show = (title, text, label, fn) => $('panel').replaceChildren(el('h1', { textContent: title }), el('p', { textContent: text }), el('button', { className: 'primary', textContent: label, onclick: fn }))
@@ -141,6 +212,8 @@ window.openForm = (item) => {
     input('url').value = item.type === 'custom' ? item.url : ''
     input('browser').checked = item.mode === 'browser'
   }
+  const groups = [...new Set(['工作', '个人', ...state.items.map((m) => m.group)])]
+  $('groups').replaceChildren(...groups.map((g) => el('option', { value: groupName(g) })))
   syncType()
   form.hidden = false
   $('panel').hidden = true
@@ -159,6 +232,8 @@ form.addEventListener('submit', (e) => {
   send(editing ? 'update' : 'add', editing ? { id: editing, ...data } : data)
 })
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !form.hidden && !e.isComposing) closeForm() })
+$('list').addEventListener('mousedown', () => { pressed = true })
+window.addEventListener('mouseup', () => setTimeout(() => { if (pressed) { pressed = false; render() } }))
 $('collapse').onclick = () => send('collapse')
 $('cancel').onclick = closeForm
 $('add').onclick = () => openForm()

@@ -1,13 +1,18 @@
 //! Maildown：用系统自带的网页内核，把多个邮箱的官方网页放进一个窗口。
 //! 邮箱网页没有任何通往本程序的接口；只有自带界面（shelf://）可以发指令。
+mod sites;
+
 use std::{
+    cell::Cell,
     collections::HashMap,
     fs,
     path::PathBuf,
     process::Command,
-    time::Duration,
+    rc::Rc,
+    time::{Duration, Instant},
 };
 
+use sites::{Place, host, place, popup_stays};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tao::{
@@ -23,12 +28,13 @@ const SIDEBAR: f64 = 200.0;
 /// 收起后的宽度，刚好容下窗口左上角的三个按钮。
 const RAIL: f64 = 76.0;
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
-/// 这些网站的弹窗（写信、登录）留在软件里，其余链接交给默认浏览器。
-const APP_HOSTS: &[&str] = &[
-    "outlook.office.com", "outlook.office365.com", "outlook.cloud.microsoft", "outlook.live.com",
-    "login.microsoftonline.com", "login.microsoft.com", "login.live.com",
-    "mail.google.com", "accounts.google.com",
-];
+/// 顶部域名栏和底部提示栏的高度，与 style.css 一致。
+const BAR: f64 = 32.0;
+/// 刚经过登录网站的这段时间内，跳到别处按登录处理。
+const LOGIN_GRACE: Duration = Duration::from_secs(10);
+/// 同一邮箱连续转交给浏览器的最短间隔，避免反复跳转时开出一堆标签页。
+const HANDOFF_GAP: Duration = Duration::from_secs(10);
+const CRASH_GAP: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Mailbox {
@@ -62,6 +68,16 @@ struct Status {
     rejected: bool,
     /// 每次发起载入加一，用来忽略过期的超时。
     attempt: u64,
+    /// 当前页面属于哪一类；还没打开过页面时为空。
+    place: Option<Place>,
+    /// 不在邮箱或已知登录网站时，显示在顶部的域名。
+    site: Option<String>,
+    /// 最近一次请求登录网站的时间。
+    login_seen: Rc<Cell<Option<Instant>>>,
+    handed_off: Option<Instant>,
+    crashed: Option<Instant>,
+    /// 网页被系统关掉了，下次显示时重新载入。
+    stale: bool,
 }
 
 enum Msg {
@@ -98,17 +114,10 @@ struct App {
     menu: Option<muda::Menu>,
     /// 右侧正在显示设置表单，网页暂时让位。
     covered: bool,
+    /// 收起侧边栏时，底部正在显示提示。
+    notice: bool,
     #[cfg(target_os = "linux")]
     fixed: gtk::Fixed,
-}
-
-fn host(url: &str) -> String {
-    url::Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_owned)).unwrap_or_default()
-}
-
-fn stays_inside(url: &str, home: &str) -> bool {
-    let h = host(url);
-    url.is_empty() || url == "about:blank" || APP_HOSTS.contains(&h.as_str()) || (!h.is_empty() && h == host(home))
 }
 
 fn open_outside(url: &str) {
@@ -121,19 +130,23 @@ fn open_outside(url: &str) {
     }
 }
 
-/// 网页标题里的“(3)”就是未读数。
-fn unread_in(title: &str) -> u64 {
-    let Some(start) = title.find(['(', '（']) else { return 0 };
-    let digits: String = title[start..].chars().skip(1).take_while(|c| c.is_ascii_digit() || *c == ',').filter(|c| *c != ',').collect();
-    digits.parse().unwrap_or(0)
-}
-
 /// 不覆盖“下载”里已有的同名文件。
 fn free_path(path: PathBuf) -> PathBuf {
     if !path.exists() { return path }
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let ext = path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     (2..).map(|n| path.with_file_name(format!("{stem} {n}{ext}"))).find(|p| !p.exists()).unwrap()
+}
+
+/// 内置分类统一存中文，显示时再按界面语言翻译。
+fn group_key(name: &str) -> String {
+    match name {
+        "Work" => "工作",
+        "Personal" => "个人",
+        "School" => "学校",
+        "Other" => "其他",
+        other => other,
+    }.to_owned()
 }
 
 fn clean(id: Uuid, v: &Value) -> Result<Mailbox, String> {
@@ -153,19 +166,13 @@ fn clean(id: Uuid, v: &Value) -> Result<Mailbox, String> {
             url.into()
         }
     };
-    // 默认分组统一存中文，显示时再按界面语言翻译。
-    let group = match text("group", 20).as_str() {
-        "School" => "学校".into(),
-        "Personal" => "个人".into(),
-        "Other" => "其他".into(),
-        other => other.to_owned(),
-    };
+    let group = group_key(&text("group", 20));
     let color = text("color", 7);
     let color_ok = color.len() == 7 && color.starts_with('#') && color[1..].chars().all(|c| c.is_ascii_hexdigit());
     Ok(Mailbox {
         id, name, url,
         kind: if ["work", "outlook", "gmail"].contains(&kind.as_str()) { kind } else { "custom".into() },
-        group: if group.is_empty() { "其他".into() } else { group },
+        group: if group.is_empty() { "个人".into() } else { group },
         color: if color_ok { color } else { "#5b7f9c".into() },
         mode: if v["mode"] == "browser" { "browser".into() } else { "inside".into() },
     })
@@ -265,19 +272,26 @@ impl App {
         builder.build_as_child(&self.window)
     }
 
-    fn bounds(&self, left: f64) -> Rect {
+    fn bounds(&self, left: f64, top: f64, bottom: f64) -> Rect {
         let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
         Rect {
-            position: wry::dpi::LogicalPosition::new(left, 0.0).into(),
-            size: wry::dpi::LogicalSize::new((size.width - left).max(1.0), size.height.max(1.0)).into(),
+            position: wry::dpi::LogicalPosition::new(left, top).into(),
+            size: wry::dpi::LogicalSize::new((size.width - left).max(1.0), (size.height - top - bottom).max(1.0)).into(),
         }
     }
 
+    /// 网页的位置：让出侧边栏，以及需要时的域名栏和提示栏。
+    fn page_bounds(&self, id: Uuid) -> Rect {
+        let top = if self.status.get(&id).is_some_and(|s| s.site.is_some()) { BAR } else { 0.0 };
+        let bottom = if self.notice && self.config.collapsed { BAR } else { 0.0 };
+        self.bounds(self.sidebar(), top, bottom)
+    }
+
     fn layout(&self) {
-        if let Some(ui) = &self.ui { let _ = ui.set_bounds(self.bounds(0.0)); }
+        if let Some(ui) = &self.ui { let _ = ui.set_bounds(self.bounds(0.0, 0.0, 0.0)); }
         for (id, view) in &self.views {
             let show = Some(*id) == self.config.selected && !self.covered && !self.status.get(id).is_some_and(|s| s.failed);
-            if show { let _ = view.set_bounds(self.bounds(self.sidebar())); }
+            if show { let _ = view.set_bounds(self.page_bounds(*id)); }
             let _ = view.set_visible(show);
         }
     }
@@ -305,24 +319,26 @@ impl App {
         let builder = WebViewBuilder::new_with_web_context(&mut context);
         #[cfg(not(target_os = "linux"))]
         let builder = WebViewBuilder::new();
-        let last = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let login_seen = self.status.entry(id).or_default().login_seen.clone();
+        let last = Rc::new(std::cell::RefCell::new(String::new()));
         let started = last.clone();
         let builder = builder
             .with_url(&item.url)
             .with_user_agent(&self.agent)
-            .with_bounds(self.bounds(self.sidebar()))
+            .with_bounds(self.page_bounds(id))
             .with_back_forward_navigation_gestures(true)
             .with_hotkeys_zoom(true)
             .with_devtools(false)
             // 邮箱不需要摄像头、麦克风和位置。
             .with_permission_handler(|_| PermissionResponse::Deny)
-            .with_navigation_handler(|url| {
+            .with_navigation_handler(move |url| {
+                if place(&url, "") == Place::Login { login_seen.set(Some(Instant::now())) }
                 let inside = ["http:", "https:", "about:", "blob:", "data:"].iter().any(|p| url.starts_with(p));
                 if !inside { open_outside(&url) }
                 inside
             })
             .with_new_window_req_handler(move |url, _| {
-                if stays_inside(&url, &home) { NewWindowResponse::Allow } else { open_outside(&url); NewWindowResponse::Deny }
+                if popup_stays(&url, &home) { NewWindowResponse::Allow } else { open_outside(&url); NewWindowResponse::Deny }
             })
             .with_document_title_changed_handler(move |t| { let _ = title.send_event(Msg::Title(id, t)); })
             .with_on_page_load_handler(move |event, url| {
@@ -351,16 +367,59 @@ impl App {
     fn close_view(&mut self, id: Uuid) { self.views.remove(&id); self.status.remove(&id); }
 
     fn select(&mut self, id: Option<Uuid>) -> Result<(), String> {
+        self.show(id)?;
+        self.enter_page();
+        Ok(())
+    }
+
+    /// 让键盘输入进入当前网页。
+    fn enter_page(&self) {
+        if self.covered { return }
+        if let Some(view) = self.config.selected.and_then(|id| self.views.get(&id)) { let _ = view.focus(); }
+    }
+
+    fn show(&mut self, id: Option<Uuid>) -> Result<(), String> {
         let item = id.and_then(|id| self.item(id)).cloned();
         self.config.selected = item.as_ref().map(|m| m.id);
         self.covered = false;
         self.save();
         if let Some(item) = item.filter(|m| m.mode == "inside") {
             if !self.views.contains_key(&item.id) { self.open_view(&item).map_err(|e| { eprintln!("{e}"); "viewFailed" })?; }
+            if self.status.get(&item.id).is_some_and(|s| s.stale) { self.revive(item.id) }
             self.layout();
-            if let Some(view) = self.views.get(&item.id) { let _ = view.focus(); }
         } else { self.layout() }
         Ok(())
+    }
+
+    /// 重新载入被系统关掉的网页。
+    fn revive(&mut self, id: Uuid) {
+        let Some(view) = self.views.get(&id) else { return };
+        let _ = view.reload();
+        self.start_loading(id);
+        self.status.entry(id).or_default().stale = false;
+    }
+
+    /// 页面切换后决定它该留在哪里。返回 `false` 表示已转交给默认浏览器。
+    fn arrive(&mut self, id: Uuid, url: &str) -> bool {
+        let Some(home) = self.item(id).map(|m| m.url.clone()) else { return true };
+        let Some(s) = self.status.get_mut(&id) else { return true };
+        if host(url).is_empty() { return true }
+        let now = place(url, &home);
+        let recent = |t: Option<Instant>, gap| t.is_some_and(|t| t.elapsed() < gap);
+        // 从邮箱里跳去别的网站才转交。登录途中经过的学校登录页必须留下，否则登录无法完成。
+        if now == Place::Elsewhere && s.place == Some(Place::Mail)
+            && !recent(s.login_seen.get(), LOGIN_GRACE) && !recent(s.handed_off, HANDOFF_GAP) {
+            s.handed_off = Some(Instant::now());
+            open_outside(url);
+            if let Some(view) = self.views.get(&id) {
+                let _ = if view.can_go_back().unwrap_or(false) { view.go_back() } else { view.load_url(&home) };
+            }
+            return false;
+        }
+        s.place = Some(now);
+        let site = (!matches!(now, Place::Mail | Place::Login)).then(|| host(url));
+        if s.site != site { s.site = site; self.layout() }
+        true
     }
 
     fn profile_dir(&self, id: Uuid) -> PathBuf { self.dir.join("BrowserProfiles").join(id.to_string()) }
@@ -449,7 +508,26 @@ impl App {
                 self.select(next)?;
             }
             "move" => if let Some(target) = id(&arg["id"]) { self.move_by(target, arg["by"].as_i64().unwrap_or(1)) },
-            "select" => self.select(id(arg))?,
+            "rename" => {
+                let name: String = arg["name"].as_str().unwrap_or("").trim().chars().take(40).collect();
+                let Some(target) = id(&arg["id"]) else { return Ok(()) };
+                if name.is_empty() { return Err("needName".into()) }
+                if let Some(m) = self.config.items.iter_mut().find(|m| m.id == target) { m.name = name; self.save() }
+            }
+            "renameGroup" => {
+                let to: String = arg["to"].as_str().unwrap_or("").trim().chars().take(20).collect();
+                if to.is_empty() { return Err("needName".into()) }
+                let to = group_key(&to);
+                for m in self.config.items.iter_mut().filter(|m| arg["from"] == m.group.as_str()) { m.group = to.clone() }
+                self.save();
+            }
+            "focus" => if let Some(ui) = &self.ui { let _ = ui.focus(); },
+            "notice" => { self.notice = arg == true; self.layout() }
+            #[cfg(debug_assertions)]
+            "crash" => if let Some(target) = id(arg) { let _ = self.proxy.send_event(Msg::Crashed(target)); },
+            // 侧边栏点击先不移走键盘焦点，等界面确认不是双击改名，再发 enter。
+            "select" => self.show(id(arg))?,
+            "enter" => self.enter_page(),
             "cover" => { self.covered = arg == true; self.layout(); if self.covered && let Some(ui) = &self.ui { let _ = ui.focus(); } }
             "collapse" => { self.config.collapsed = !self.config.collapsed; self.save(); self.layout() }
             "lang" => {
@@ -484,6 +562,7 @@ impl App {
             v["unread"] = json!(s.map_or(0, |s| s.unread));
             v["loading"] = json!(s.is_some_and(|s| s.loading));
             v["failed"] = json!(s.is_some_and(|s| s.failed));
+            v["site"] = json!(s.and_then(|s| s.site.as_deref()));
             v["rejected"] = json!(s.is_some_and(|s| s.rejected));
             v
         }).collect();
@@ -502,7 +581,7 @@ impl App {
         let (Some(item), Some(view)) = (self.item(id), self.views.get(&id)) else { return };
         let h = host(url);
         if item.kind != "custom" { return }
-        if h.starts_with("login.") || h.starts_with("accounts.") || !stays_inside(url, &item.url) { return }
+        if h.starts_with("login.") || h.starts_with("accounts.") || place(url, &item.url) != Place::Mail { return }
         let proxy = self.proxy.clone();
         let script = "(()=>{const l=document.querySelector('link[rel~=\"icon\"]');return l?l.href:''})()";
         let _ = view.evaluate_script_with_callback(script, move |answer| {
@@ -533,8 +612,13 @@ impl App {
                 error = self.act(name, &v["arg"]).err();
                 if name == "drag" || name == "zoom" { return }
             }
-            Msg::Title(id, title) => if let Some(s) = self.status.get_mut(&id) { s.unread = unread_in(&title) },
+            Msg::Title(id, title) => {
+                let (Some(item), Some(view)) = (self.item(id), self.views.get(&id)) else { return };
+                let count = view.url().ok().and_then(|url| sites::unread(&item.kind, &url, &title));
+                if let (Some(count), Some(s)) = (count, self.status.get_mut(&id)) { s.unread = count }
+            }
             Msg::Page(id, finished, url) => {
+                if !finished && !self.arrive(id, &url) { return }
                 let Some(s) = self.status.get_mut(&id) else { return };
                 let was_failed = s.failed;
                 s.failed = false;
@@ -550,7 +634,15 @@ impl App {
                 s.failed = true;
                 self.layout();
             }
-            Msg::Crashed(id) => if let Some(s) = self.status.get_mut(&id) { s.loading = false; s.failed = true; self.layout() },
+            Msg::Crashed(id) => {
+                let visible = self.config.selected == Some(id) && !self.covered && self.window.is_visible();
+                let Some(s) = self.status.get_mut(&id) else { return };
+                let again = s.crashed.is_some_and(|t| t.elapsed() < CRASH_GAP);
+                s.crashed = Some(Instant::now());
+                s.loading = false;
+                // 反复崩溃就停下来让用户决定，否则自动恢复。
+                if again { s.failed = true; self.layout() } else if visible { self.revive(id) } else { s.stale = true }
+            }
             Msg::Downloaded(name, ok) => note = Some(json!([if ok { "downloaded" } else { "downloadFailed" }, name])),
             Msg::IconUrl(id, url) => { self.fetch_icon(id, url); return }
             Msg::Icon(id) => if self.item(id).is_some() { *self.icons.entry(id).or_default() += 1 } else { self.drop_icon(id) },
@@ -660,7 +752,7 @@ fn main() {
 
     let dark = window.theme() == Theme::Dark;
     let mut app = App {
-        window, proxy: proxy.clone(), ui: None, views: HashMap::new(), status: HashMap::new(), config, dir, agent: user_agent(), covered: false,
+        window, proxy: proxy.clone(), ui: None, views: HashMap::new(), status: HashMap::new(), config, dir, agent: user_agent(), covered: false, notice: false,
         system_zh: system_is_chinese(), icons: HashMap::new(),
         #[cfg(target_os = "macos")]
         menu: None,
@@ -697,7 +789,7 @@ fn main() {
         .with_background_color(if dark { (31, 32, 34, 255) } else { (252, 252, 252, 255) })
         .with_accept_first_mouse(true)
         .with_devtools(false)
-        .with_bounds(app.bounds(0.0));
+        .with_bounds(app.bounds(0.0, 0.0, 0.0));
     app.ui = Some(app.attach(ui).expect("无法创建界面"));
 
     #[cfg(debug_assertions)]
@@ -715,7 +807,11 @@ fn main() {
             }
             Event::UserEvent(msg) => app.handle(msg),
             #[cfg(target_os = "macos")]
-            Event::Reopen { .. } => { app.window.set_visible(true); app.window.set_focus(); }
+            Event::Reopen { .. } => {
+                app.window.set_visible(true);
+                app.window.set_focus();
+                if let Some(id) = app.config.selected.filter(|id| !app.covered && app.status.get(id).is_some_and(|s| s.stale)) { app.revive(id) }
+            }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.layout(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 app.remember_size();

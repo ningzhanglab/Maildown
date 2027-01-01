@@ -9,7 +9,9 @@ It is a focused browser, not a mail client: there is no combined inbox, search a
 ## Features
 
 - A separate sign-in for every mailbox
-- A sidebar with groups, each site's own icon and unread counts; it collapses to icons only
+- A sidebar with groups (Personal and Work by default), each site's own icon and unread counts; it collapses to icons only
+- Rename a mailbox by double-clicking it, or a group by clicking its title
+- Links and jumps to other websites open in your default browser
 - English and Chinese, following the system language or set from the menu
 - Light and dark appearance
 - Opens a mailbox in its own Chrome, Edge or Brave window when a site refuses to sign in inside the app
@@ -45,23 +47,27 @@ Closing the window only hides it. `⌘Q` quits.
 
 ## Privacy
 
-- Passwords are typed into the official websites only. Maildown does not read or store them.
-- Mail pages have no way to send commands to the app, and camera, microphone and location requests are refused.
+- Passwords are typed into the websites only. Maildown does not read or store them.
+- Sign-ins are kept on this Mac by the system's web engine, as in Safari, so anyone who can use your Mac account can open your mailboxes.
+- While you sign in, you may pass through other sites, such as your school's sign-in page. Those stay in the app, with the site's domain shown at the top; check it before typing a password.
+- Mail pages have no way to send commands to the app, and camera and microphone requests are refused.
 - There are no analytics. Apart from the pages you open, the app only downloads each site's icon.
 - Deleting a mailbox also removes its sign-in data from the Mac.
 
 ## Limitations
 
-- Unread counts are read from page titles, so some sites show none, and only mailboxes opened since launch are counted.
+- Unread counts are read from the inbox page's title, so some sites show none, and only mailboxes opened since launch are counted.
 - Google or a school may refuse to sign in inside the app, and passkeys may not work. Use the Chrome option in that case.
+- Pop-up windows, such as a separate compose window, do not show a domain, and links inside them stay in that window.
 
 ## Repository structure
 
 | Path | Contents |
 |---|---|
 | `src/main.rs` | The app: windows, mailboxes, storage and menus |
+| `src/sites.rs` | Rules for which sites stay in the app and how unread counts are read |
 | `ui/` | The sidebar and forms (HTML, CSS, JavaScript), built into the app |
-| `mac/` | App metadata and icon |
+| `mac/` | App metadata and icon (drawn by `scripts/make-icon.py`) |
 | `scripts/` | Build scripts; `cross/` is only for building on Linux |
 | `tests/smoke.py` | End-to-end test against a fake mailbox, run on Linux |
 

@@ -37,6 +37,12 @@ class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         hits.setdefault(self.path, []).append(self.headers.get("Cookie") or "")
         hits.setdefault("agent", []).append(self.headers.get("User-Agent") or "")
+        if self.path == "/sign-in":
+            # Like a school mailbox that sends you to the school's own sign-in site first.
+            self.send_response(302)
+            self.send_header("Location", f"http://localhost:{server.server_port}/school")
+            self.end_headers()
+            return
         self.send_response(404 if self.path == "/favicon.ico" else 200)
         if self.path == "/icon.gif":
             self.end_headers()
@@ -48,8 +54,11 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         script = ('fetch("/bridge?" + typeof window.ipc); setTimeout(() => { location = "mailto:x@example.com" }, 300)'
                   if self.path == "/b" else "")
-        self.wfile.write(f'''<title>Inbox (3)</title><link rel="icon" href="/icon.gif"><body style="margin:0">
-            <a target="_blank" href="https://example.com/x" style="position:fixed;inset:0">link</a>
+        link = (f'href="http://localhost:{server.server_port}/elsewhere"' if self.path == "/c"
+                else 'target="_blank" href="https://example.com/x"')
+        title = "Budget (2026)" if self.path == "/c" else "Inbox (3)"
+        self.wfile.write(f'''<title>{title}</title><link rel="icon" href="/icon.gif"><body style="margin:0">
+            <a {link} style="position:fixed;inset:0">link</a>
             <script>{script}</script>'''.encode())
 
 
@@ -85,10 +94,25 @@ def do(app, name, arg=None, wait=1.2):
     time.sleep(wait)
 
 
-def click(x, y):
-    window = subprocess.check_output(["xdotool", "search", "--name", "^Maildown$"], text=True).split()[-1]
-    subprocess.run(["xdotool", "mousemove", "--window", window, str(x), str(y), "click", "1"], check=True)
+def main_window():
+    # Tooltips are windows with the same name, so take the largest one.
+    def area(window):
+        size = subprocess.run(["xdotool", "getwindowgeometry", "--shell", window], capture_output=True, text=True).stdout
+        values = dict(line.split("=") for line in size.split())
+        return int(values.get("WIDTH", 0)) * int(values.get("HEIGHT", 0))
+    return max(subprocess.check_output(["xdotool", "search", "--name", "^Maildown$"], text=True).split(), key=area)
+
+
+def click(x, y, times=1):
+    subprocess.run(["xdotool", "mousemove", "--window", main_window(), str(x), str(y),
+                    "click", "--repeat", str(times), "--delay", "120", "1"], check=True)
     time.sleep(1.2)
+
+
+def enter(text):
+    subprocess.run(["xdotool", "type", "--delay", "40", text], check=True)
+    subprocess.run(["xdotool", "key", "Return"], check=True)
+    time.sleep(1)
 
 
 app = start()
@@ -108,14 +132,26 @@ check("mail pages cannot reach the app", list(k for k in hits if "bridge" in k) 
 check("mailboxes do not share sign-ins", hits["/a"] == [""] and hits["/b"] == [""])
 check("pages are told the Safari version", all("Version/" in x and "Maildown/" in x for x in hits["agent"]))
 check("site icons are saved", sorted(p.name for p in (DATA / "icons").iterdir()) == sorted([a["id"], b["id"]]))
+click(80, 91, times=2)
+enter("Lab mail")
+check("double-clicking a mailbox renames it", config()["items"][0]["name"] == "Lab mail", config()["items"][0])
+click(25, 64)
+enter("Research")
+check("clicking a group renames it for every mailbox", [m["group"] for m in config()["items"]] == ["Research", "Research"])
+visits = len(hits["/a"])
+do(app, "select", b["id"])
+do(app, "crash", a["id"])
+check("a hidden page that was shut down waits", len(hits["/a"]) == visits)
+do(app, "select", a["id"], 2)
+check("it reloads when shown again", len(hits["/a"]) == visits + 1, hits["/a"])
 do(app, "move", dict(id=b["id"], by=-1))
 check("mailboxes can be reordered", config()["items"][0]["id"] == b["id"])
 do(app, "collapse")
 check("the collapsed sidebar is remembered", config()["collapsed"])
 click(38, 75)
-check("the collapsed list is clickable", config()["selected"] == b["id"])
-do(app, "add", dict(name="C", type="gmail", group="School", mode="browser"))
-check("English and Chinese default groups are the same group", config()["items"][-1]["group"] == "学校")
+check("the collapsed list is clickable", config()["selected"] == b["id"], config())
+do(app, "add", dict(name="C", type="gmail", group="Work", mode="browser"))
+check("English and Chinese default groups are the same group", config()["items"][-1]["group"] == "工作")
 do(app, "remove", b["id"], 2)
 check("a deleted mailbox and its icon are gone", all(m["id"] != b["id"] for m in config()["items"])
       and not (DATA / "icons" / b["id"]).exists())
@@ -126,6 +162,18 @@ visits = len(hits["/a"])
 app = start()
 check("sign-in survives a restart", len(hits["/a"]) > visits and hits["/a"][-1] == "who=a", hits["/a"])
 check("deleted sign-in data is removed on restart", not (DATA / "stores" / b["id"]).exists() and config()["pendingDelete"] == [])
+stop(app)
+
+c, d = mailbox("C", "工作", "/c"), mailbox("D", "工作", "/sign-in")
+(DATA / "mailboxes.json").write_text(json.dumps(dict(items=[c, d], selected=c["id"], pendingDelete=[])))
+app = start()
+click(600, 400)
+elsewhere = f"OUTSIDE http://localhost:{server.server_port}/elsewhere"
+check("leaving the mail site opens the default browser", output.count(elsewhere) == 1, output)
+click(600, 400)
+check("the mailbox goes back to its own page", "/elsewhere" in hits and len(hits["/elsewhere"]) == 2, hits.get("/elsewhere"))
+do(app, "select", d["id"], 2)
+check("a school sign-in page stays in the app", "/school" in hits and not any("/school" in line for line in output), output)
 stop(app)
 
 (DATA / "mailboxes.json").write_text("{broken")
