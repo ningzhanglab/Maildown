@@ -6,7 +6,7 @@ Exact file diffs live in Git history. Use [records/](records/README.md) only whe
 
 **Dates:** collect new entries under `## Unreleased
 
-## [2.11.0] - 2027-01-01
+## [2.11.1] - 2027-01-01
 
 The first public release.
 
