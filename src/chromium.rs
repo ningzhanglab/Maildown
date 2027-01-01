@@ -98,7 +98,13 @@ wrap_app! {
             for name in ["disable-background-networking", "disable-component-update", "disable-default-apps", "disable-sync", "no-first-run", "disable-breakpad"] {
                 line.append_switch(Some(&name.into()));
             }
-            line.append_switch_with_value(Some(&"disable-features".into()), Some(&"SpareRendererForSitePerProcess,Translate,MediaRouter,OptimizationHints,GlobalMediaControls".into()));
+            // CEF 自己也列了一批要关的功能，少了它们辅助进程起不来：接在后面，不能覆盖。
+            let off = CefString::from("disable-features");
+            let theirs = CefString::from(&line.switch_value(Some(&off))).to_string();
+            line.remove_switch(Some(&off));
+            let ours = "SpareRendererForSitePerProcess,Translate,MediaRouter,OptimizationHints,GlobalMediaControls";
+            let all = if theirs.is_empty() { ours.to_string() } else { format!("{theirs},{ours}") };
+            line.append_switch_with_value(Some(&off), Some(&all.as_str().into()));
             // 自动测试的机器上没有人能解锁钥匙串。
             if cfg!(debug_assertions) { line.append_switch(Some(&"use-mock-keychain".into())) }
         }
