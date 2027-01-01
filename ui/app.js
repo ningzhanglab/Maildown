@@ -18,7 +18,6 @@ const TEXT = {
     settingsLocked: '设置文件读不出来，这次的改动不会保存。原文件没有动，请重新打开软件再试。', settingsRestored: '设置文件坏了或不见了，已恢复上一份备份。', settingsLost: '设置文件坏了，也没有备份。坏文件已另存，需要重新添加邮箱。',
     saveFailed: '没有保存成功，请检查磁盘空间。', cleaning: '正在清除已删除邮箱的登录数据，会自动重试。', cleaningBrowser: '请关掉已删除邮箱的浏览器窗口，之后才能清除登录数据。', cleaned: '登录数据已清除。',
     update: (v) => `新版本 ${v}`, updateTip: '打开下载页面', updateFound: '有新版本，点下面那一行去下载。', upToDate: '已经是最新版本。', updateFailed: '没有查到，请稍后再试。',
-    quitTitle: '还有没写完的内容', quitText: '现在退出，下面这些可能会丢失：', quitWhy: { busy: (x) => `写过字或开着写信窗口（${x}）`, unsure: (x) => `用过一个看不到内容的部分（${x}）`, download: () => '正在下载文件', '': () => '网页没有回应，无法确认' }, stay: '返回查看', quitAnyway: '仍然退出',
     site: '当前网站', renameName: '双击重命名', renameGroup: '重命名分类',
     preset: { work: ['工作 Outlook', '工作'], outlook: ['个人 Outlook', '个人'], gmail: ['个人 Gmail', '个人'], custom: ['', '个人'] }, groups: {},
   },
@@ -39,7 +38,6 @@ const TEXT = {
     settingsLocked: 'The settings file can’t be read, so changes won’t be saved. The file was left as is. Reopen Maildown to try again.', settingsRestored: 'The settings file was damaged or missing. The last backup was restored.', settingsLost: 'The settings file is damaged and there is no backup. A copy was kept. Add your mailboxes again.',
     saveFailed: 'Your change wasn’t saved. Check your disk space.', cleaning: 'Clearing sign-in data of the deleted mailbox. This retries by itself.', cleaningBrowser: 'Close the deleted mailbox’s browser window so its sign-in data can be cleared.', cleaned: 'Sign-in data cleared.',
     update: (v) => `Version ${v} is out`, updateTip: 'Open the download page', updateFound: 'A new version is out. Use the button below to download it.', upToDate: 'You have the latest version.', updateFailed: 'Couldn’t check. Try again later.',
-    quitTitle: 'You have unfinished work', quitText: 'Quitting now could lose this:', quitWhy: { busy: (x) => `has text you wrote or an open message (${x})`, unsure: (x) => `has a part you used that can’t be checked (${x})`, download: () => 'is downloading a file', '': () => 'isn’t responding, so it can’t be checked' }, stay: 'Go back', quitAnyway: 'Quit anyway',
     site: 'Current site', renameName: 'Double-click to rename', renameGroup: 'Rename group',
     preset: { work: ['Work Outlook', 'Work'], outlook: ['Personal Outlook', 'Personal'], gmail: ['Personal Gmail', 'Personal'], custom: ['', 'Personal'] },
     groups: { 工作: 'Work', 个人: 'Personal', 学校: 'School', 其他: 'Other' },
@@ -92,7 +90,6 @@ function showNote() {
 window.update = (next) => {
   // 主程序收起了表单（已保存，或用快捷键切换了邮箱），这里跟着收起。
   if (state.covered && !next.covered) form.hidden = true
-  if (next.quit) form.hidden = true // 退出前的提示优先
   state = next
   if (next.lang !== lang) { lang = next.lang; translate() }
   if (next.error && !form.hidden) $('error').textContent = t(next.error)
@@ -243,22 +240,7 @@ function rename(node, value, max, save) {
   box.focus()
   box.select()
 }
-// 退出前发现没写完的内容。
-function quitPanel() {
-  const list = state.quit.map(([id, answer]) => {
-    const m = state.items.find((x) => x.id === id)
-    const [kind, ...label] = answer.split(':')
-    const why = (t('quitWhy')[kind] ?? t('quitWhy')[''])(label.join(':'))
-    return el('li', {}, el('strong', { textContent: [m.name, twin(m)].filter(Boolean).join(' ') }), ` ${why}`)
-  })
-  const stay = el('button', { className: 'primary', textContent: t('stay'), onclick: () => send('stay') })
-  const shown = $('panel').querySelector('.choice')
-  $('panel').replaceChildren(el('h1', { textContent: t('quitTitle') }), el('p', { textContent: t('quitText') }), el('ul', {}, ...list),
-    el('div', { className: 'choice' }, stay, el('button', { textContent: t('quitAnyway'), onclick: () => send('quitAnyway') })))
-  if (!shown) stay.focus({ focusVisible: false })
-}
 function panel(item) {
-  if (state.quit) return quitPanel()
   const icon = item?.icon != null ? [el('img', { src: `/icon/${item.id}?${item.icon}`, alt: '', draggable: false, onerror: (e) => e.target.remove() })]
     : item ? [] : [el('img', { className: 'app', src: '/app-icon.png', alt: '', draggable: false })]
   const show = (title, text, label, fn) => $('panel').replaceChildren(...icon, el('h1', { textContent: title }), el('p', { textContent: text }), el('button', { className: 'primary', textContent: label, onclick: fn }))
@@ -332,9 +314,7 @@ form.addEventListener('submit', (e) => {
   send(editing ? 'update' : 'add', editing ? { id: editing, by: moved, ...data } : data)
 })
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || e.isComposing) return
-  if (state.quit) send('stay')
-  else if (!form.hidden) closeForm()
+  if (e.key === 'Escape' && !e.isComposing && !form.hidden) closeForm()
 })
 for (const list of ['list', 'rareList']) $(list).addEventListener('mousedown', () => { pressed = true })
 $('rareToggle').onclick = () => send('rareOpen', !state.rareOpen)
