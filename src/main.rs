@@ -409,9 +409,6 @@ impl App {
         if let Some(ui) = &self.ui { let _ = ui.set_bounds(self.bounds(0.0, 0.0, 0.0)); }
         for (id, view) in &self.views {
             let show = Some(*id) == self.config.selected && !self.covered && !self.status.get(id).is_some_and(|s| s.failed);
-            // 先放回窗口，再调整大小：不在窗口里的网页不能调整。
-            #[cfg(target_os = "macos")]
-            if show && let Some(ui) = &self.ui { mac::put_back(view, ui) }
             if show { let _ = view.set_bounds(self.page_bounds(*id)); }
             let _ = view.set_visible(show);
         }
@@ -542,7 +539,7 @@ impl App {
             });
         }
         #[cfg(target_os = "macos")]
-        mac::prepare(&view);
+        mac::forget_pages(&view);
         self.views.insert(id, view);
         self.opened.insert(id);
         self.status.entry(id).or_default().opened = Some(Instant::now());
@@ -635,26 +632,10 @@ impl App {
         std::thread::spawn(move || { let _ = proxy.send_event(Msg::Latest(updates::latest(&url), asked)); });
     }
 
-    /// 看不见、又因为没写完的内容等原因不能关掉的网页，从窗口里取下来。网页照常运行，
-    /// 但系统会释放它的图片和图层；只是隐藏的话不会释放这么多。切回来时由 `layout` 放回。
-    #[cfg(target_os = "macos")]
-    fn set_aside(&self) {
-        for (id, view) in &self.views {
-            let Some(s) = self.status.get(id).filter(|s| !s.loading) else { continue };
-            let (since, limit) = if self.config.selected == Some(*id) { (self.away.filter(|_| self.hidden), SOON) } else { (s.left, RECENT) };
-            if since.is_some_and(|t| t.elapsed() >= Self::scaled(limit)) && mac::take_out(view) {
-                #[cfg(debug_assertions)]
-                println!("ASIDE {id}");
-            }
-        }
-    }
-
     /// 定时检查。平时切换邮箱、关闭弹窗、下载完成时会马上检查，这里负责到时间的。
     fn tick(&mut self) {
         self.look();
         self.doze();
-        #[cfg(target_os = "macos")]
-        self.set_aside();
         self.freshen();
         if !self.config.pending_delete.is_empty() { self.purge() }
         if !self.hidden { self.check_updates(false) }
@@ -723,7 +704,6 @@ impl App {
         (self.hidden, self.away) = (false, None);
         self.watch.store(false, Ordering::Relaxed);
         if self.ui.is_none() && let Err(e) = self.open_ui() { eprintln!("界面：{e}"); return Some("viewFailed".into()) }
-        self.layout();
         self.window.set_visible(true);
         self.window.set_focus();
         let id = self.config.selected?;

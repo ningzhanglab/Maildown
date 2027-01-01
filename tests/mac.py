@@ -33,8 +33,6 @@ PAGES = {
     "/new": "<title>New</title><div contenteditable style='width:500px;height:300px'></div>",
     "/search": "<title>Search</title><input aria-label='Search mail' value='budget'>",
     "/done": "<title>Done</title><script>setTimeout(() => window.close(), 1500)</script>",
-    "/writing": "<title>Writing</title><textarea style='width:500px;height:200px'>Dear all</textarea>" + WROTE + "<script>setInterval(() => fetch('/autosave'), 1000)</script>",
-    "/finished": "<title>Finished</title><textarea style='width:500px;height:40px'>Sent soon</textarea>" + WROTE + "<script>setTimeout(() => document.querySelector('textarea').remove(), 15000)</script>",
     "/release": '{"tag_name": "v9999.1.0"}',
     "/bridge": "<title>Bridge</title><script>fetch('/bridge-' + typeof window.ipc)</script>",
 }
@@ -254,35 +252,6 @@ def sleeping():
     stop(app)
 
 
-def aside():
-    a, writing, finished = mailbox("/a"), mailbox("/writing"), mailbox("/finished")
-    app = start(writing, finished, a, MAILDOWN_MINUTE="3")
-    do(app, "select", finished["id"], 3)
-    do(app, "select", a["id"], 0)
-    check("a mailbox kept awake is taken out of the window", until(lambda: f"ASIDE {writing['id']}" in output and f"ASIDE {finished['id']}" in output), output[-4:])
-    width = ask(app, "page", "innerWidth")
-    saves = len(hits["/autosave"])
-    check("it can still save your draft", until(lambda: len(hits["/autosave"]) >= saves + 5, 20), len(hits["/autosave"]) - saves)
-    check("it sleeps once the draft is gone", until(lambda: slept(finished) == 1, 40) and slept(writing) == 0, output[-4:])
-    state = "[document.querySelector('textarea').value, innerWidth, document.visibilityState].join()"
-    do(app, "select", writing["id"], 2)
-    check("it is back in place when you return", ask(app, "page", state) == f"Dear all,{width},visible", ask(app, "page", state))
-    shot("put-back")
-    count = output.count(f"ASIDE {writing['id']}")
-    do(app, "hide", wait=0)
-    check("closing the window takes it out too", until(lambda: output.count(f"ASIDE {writing['id']}") == count + 1, 15), output[-4:])
-    do(app, "reveal", wait=2)
-    check("and opening it puts it back", ask(app, "page", state) == f"Dear all,{width},visible" and slept(writing) == 0, ask(app, "page", state))
-    for _ in range(10):
-        do(app, "select", a["id"], 4)
-        do(app, "select", writing["id"], .5)
-    check("going back and forth is safe", app.poll() is None and ask(app, "page", state) == f"Dear all,{width},visible", (app.poll(), ask(app, "page", state)))
-    do(app, "select", a["id"], 6)
-    do(app, "remove", writing["id"], 0)
-    check("one taken out can be deleted", until(lambda: config()["pendingDelete"] == [], 70) and app.poll() is None, config())
-    stop(app)
-
-
 def updates():
     app = start(mailbox("/a"), MAILDOWN_RELEASES=BASE + "/release", MAILDOWN_MINUTE="3")
     check("a new version is found", until(lambda: config()["latest"] == "9999.1.0"), config())
@@ -293,7 +262,7 @@ def updates():
     stop(app)
 
 
-for group in (sign_ins, links, failing, sleeping, aside, updates):
+for group in (sign_ins, links, failing, sleeping, updates):
     try:
         group()
     except Exception:

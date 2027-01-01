@@ -18,7 +18,6 @@ Only a maintainer decides when to make a release; until then, entries stay under
 
 ### Changed
 - The app icon has a darker background, so it is easier to see at small sizes ([#8](https://github.com/ningzhanglab/Maildown/pull/8)).
-- A mailbox that stays awake in the background, for example with an unfinished message, uses less memory ([#8](https://github.com/ningzhanglab/Maildown/pull/8)).
 
 ### Fixed
 - Closing the window with the settings form open now frees the mailbox's memory too, and the mailbox on screen sleeps sooner when the Mac is short of memory and the window is out of sight ([#8](https://github.com/ningzhanglab/Maildown/pull/8)).
