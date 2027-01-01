@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Build mac/icon.icns from mac/icon.svg. Needs rsvg-convert (librsvg) and Pillow."""
-import io
-import subprocess
+"""Build mac/icon.icns and mac/icon-small.png from mac/icon.png (1024 x 1024). Needs Pillow."""
 from pathlib import Path
 
 from PIL import Image
 
 mac = Path(__file__).resolve().parents[1] / "mac"
-png = subprocess.run(["rsvg-convert", "-w", "1024", str(mac / "icon.svg")], capture_output=True, check=True).stdout
-Image.open(io.BytesIO(png)).convert("RGBA").save(mac / "icon.icns")
+icon = Image.open(mac / "icon.png").convert("RGBA")
+icon.save(mac / "icon.icns")
+# Shown inside the app and in the README.
+icon.resize((256, 256), Image.Resampling.LANCZOS).save(mac / "icon-small.png", optimize=True)

@@ -33,6 +33,17 @@ PAGES = {
         <a target="_blank" href="https://example.com/from-popup" style="position:fixed;inset:0">link</a>""",
     "/signed-in": "<title>Done</title><script>setTimeout(() => window.close(), 600)</script>",
     "/draft": "<title>Draft</title><textarea>An unfinished message</textarea>",
+    "/search": """<title>Search</title><input type="text" aria-label="Search mail" value="budget">
+        <input type="search" value="budget"><textarea style="display:none"></textarea>""",
+    "/empty-message": '<title>New</title><div contenteditable style="width:500px;height:300px"></div>',
+    "/minimized": '<title>Minimized</title><div style="display:none"><div contenteditable="true">Dear all</div></div>',
+    "/framed": """<title>Framed</title><body style="margin:0">
+        <iframe src="http://localhost:PORT/editor" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe>""",
+    "/editor": '<body style="margin:0"><textarea style="position:fixed;inset:0;width:100%;height:100%"></textarea>',
+    "/two-links": """<title>Links</title><body style="margin:0">
+        <a href="http://localhost:PORT/elsewhere" style="position:fixed;inset:0 0 50% 0">one</a>
+        <a href="http://127.0.0.2:PORT/elsewhere" style="position:fixed;inset:50% 0 0 0">two</a>""",
+    "/expired": """<title>Expired</title><script>setTimeout(() => { location = "http://localhost:PORT/school" }, 300)</script>""",
 }
 hits, output, failures = {}, [], []
 
@@ -56,6 +67,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.send_header("Location", f"http://localhost:{server.server_port}/school")
             self.end_headers()
             return
+        if self.path == "/silent" and len(hits["/silent"]) == 1:
+            time.sleep(12)  # the first try gets no answer, the next one works
         self.send_response(404 if self.path == "/favicon.ico" else 200)
         if self.path == "/icon.gif":
             self.end_headers()
@@ -68,7 +81,12 @@ class Site(http.server.BaseHTTPRequestHandler):
         script = ('fetch("/bridge?" + typeof window.ipc); setTimeout(() => { location = "mailto:x@example.com" }, 300)'
                   if self.path == "/b" else "")
         if self.path in PAGES:
-            self.wfile.write(PAGES[self.path].encode())
+            self.wfile.write(PAGES[self.path].replace("PORT", str(server.server_port)).encode())
+            return
+        if self.path == "/stalled":
+            self.wfile.write(b"<title>Stalled</title><p>Half a page" + b" " * 9000)
+            self.wfile.flush()
+            time.sleep(12)
             return
         link = (f'href="http://localhost:{server.server_port}/elsewhere"' if self.path == "/c"
                 else 'target="_blank" href="https://example.com/x"')
@@ -78,7 +96,8 @@ class Site(http.server.BaseHTTPRequestHandler):
             <script>{script}</script>'''.encode())
 
 
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Site)
+server.handle_error = lambda *_: None  # pages closed while loading
 threading.Thread(target=server.serve_forever, daemon=True).start()
 
 
@@ -240,7 +259,7 @@ check("a pop-up closes when its page asks to", "POPUP 127.0.0.1 — Done" in out
 click(600, 700)
 check("a blank pop-up that leads elsewhere is handed over", "OUTSIDE https://example.com/blank" in output, output[-4:])
 do(app, "select", f["id"], 2)
-check("a page that can't connect is reported right away", f"FAIL {f['id']}" in output, output[-4:])
+check("a page that can't connect is reported right away", f"FAIL {f['id']} offline" in output, output[-4:])
 stop(app)
 
 def pages(app):
@@ -257,7 +276,7 @@ def slept(m):
     return output.count(f"SLEEP {m['id']}")
 
 
-# One minute lasts one second here: older mailboxes sleep after 1 s, the latest after 5 s,
+# One minute lasts one second here: older mailboxes sleep at once, the latest after 5 s,
 # the current one after 10 s out of sight or 1 s with the window closed.
 g, h, k = mailbox("G", "工作", "/a"), mailbox("H", "工作", "/draft"), mailbox("K", "工作", "/b")
 m = mailbox("M", "工作", "/inbox")
@@ -327,7 +346,113 @@ time.sleep(20)
 check("when memory is short, others sleep at once", (slept(k), slept(g)) == (slept_k + 1, slept_g), output[-4:])
 stop(app)
 
+def run(*items, **env):
+    (DATA / "mailboxes.json").write_text(json.dumps(dict(items=items, selected=items[0]["id"], pendingDelete=[])))
+    return start(**env)
+
+
+# Unfinished work. All but the first are marked as rarely used, so they sleep as soon as nothing stops them.
+names = ["a", "search", "empty-message", "minimized", "framed"]
+home, searched, empty, minimized, framed = (dict(mailbox(n, "工作", f"/{n}"), rare=n != "a") for n in names)
+unused = dict(mailbox("unused", "工作", "/framed"), rare=True)
+app = run(home, searched, empty, minimized, framed, unused)
+for m in (searched, empty, minimized, unused):
+    do(app, "select", m["id"], 2)
+do(app, "select", framed["id"], 2)
+click(600, 400)
+enter("Dear all")
+do(app, "select", home["id"], 22)
+check("words left in a search box do not keep a mailbox awake", slept(searched) == 1)
+check("an open message without text keeps it awake", slept(empty) == 0)
+check("a minimized message keeps it awake", slept(minimized) == 0)
+check("an editor inside another site's frame keeps it awake", slept(framed) == 0 and f'ASKED {framed["id"]} "unsure"' in output)
+check("a frame nobody used does not", slept(unused) == 1)
+stop(app)
+
+many = [mailbox(f"Many {n}", "工作", "/a") for n in range(6)]
+app = run(*many)
+for m in many[1:]:
+    do(app, "select", m["id"], .4)
+time.sleep(3)
+check("opening many in a row leaves two awake", [slept(m) for m in many] == [1, 1, 1, 1, 0, 0] and pages(app) == 3, pages(app))
+stop(app)
+
+signing = mailbox("Signing in", "工作", "/sign-in")
+app = run(signing, home, MAILDOWN_MINUTE="1")
+do(app, "select", home["id"], 9)
+check("a sign-in page waits while you fetch a code", slept(signing) == 0)
+time.sleep(9)
+check("a forgotten sign-in page sleeps in the end", slept(signing) == 1)
+stop(app)
+
+# Links to other sites.
+links, expired = mailbox("Links", "工作", "/two-links"), mailbox("Expired", "工作", "/expired")
+app = run(links, expired)
+first, second = f"OUTSIDE http://localhost:{server.server_port}/elsewhere", f"OUTSIDE http://127.0.0.2:{server.server_port}/elsewhere"
+before = output.count(first)
+click(600, 200)
+click(600, 600)
+check("two links clicked in a row both leave the app", (output.count(first), output.count(second)) == (before + 1, 1), output[-4:])
+time.sleep(2)
+click(600, 600)
+check("the same link works again", output.count(second) == 2, output[-4:])
+do(app, "select", expired["id"], 5)
+school = f"OUTSIDE http://localhost:{server.server_port}/school"
+check("a page that keeps jumping to its sign-in site is let through", output.count(school) == 1, output[-4:])
+stop(app)
+
+# Pages that hang.
+stalled, silent = mailbox("Stalled", "工作", "/stalled"), mailbox("Silent", "工作", "/silent")
+app = run(stalled, silent, MAILDOWN_TIMEOUT="3")
+time.sleep(1)
+check("a page that stops halfway is noticed", f"FAIL {stalled['id']} slow" in output, output[-4:])
+do(app, "select", silent["id"], 5)
+check("a page that never answers is noticed", f"FAIL {silent['id']} slow" in output, output[-4:])
+failed = len([line for line in output if line.startswith("FAIL")])
+do(app, "reload", wait=5)
+check("trying again works", len(hits["/silent"]) == 2 and len([x for x in output if x.startswith("FAIL")]) == failed, output[-4:])
+stop(app)
+
+# Deleting a mailbox whose own browser window is still open.
+gone = mailbox("Gone", "工作", "/a")
+gone["mode"] = "browser"
+app = run(home, gone)
+profile = DATA / "BrowserProfiles" / gone["id"]
+profile.mkdir(parents=True)
+browser = subprocess.Popen(["sleep", "600"])
+(profile / "SingletonLock").symlink_to(f"my-mac.local-{browser.pid}")
+do(app, "remove", gone["id"], 2)
+check("sign-in data waits for an open browser window", profile.exists() and config()["pendingDelete"] == [gone["id"]], config())
+browser.kill()
+browser.wait()
+time.sleep(21)
+check("it is cleared once that window closes", not profile.exists() and config()["pendingDelete"] == [], config())
+stop(app)
+
+# Reordering in the settings form counts only when saved.
+app = run(*(dict(m, url="https://example.com/", mode="browser", rare=False) for m in (home, searched)))
+order = lambda: [m["id"] for m in config()["items"]]
+for button, expected in ((866, [home["id"], searched["id"]]), (926, [searched["id"], home["id"]])):
+    click(60, 774)
+    click(592, 476)
+    click(button, 640)
+    check("Save keeps a new order" if button == 926 else "Cancel leaves the order alone", order() == expected, config())
+stop(app)
+
+# The settings file.
+app = run(home, searched)
+stop(app)
+(DATA / "mailboxes.json").unlink()
+(DATA / "mailboxes.json").mkdir()
+app = start()
+do(app, "add", dict(name="New", type="gmail", mode="browser"))
+stop(app)
+saved = json.loads((DATA / "mailboxes.backup.json").read_text())
+check("settings that can't be read are left alone", (DATA / "mailboxes.json").is_dir() and len(saved["items"]) == 2, saved)
+(DATA / "mailboxes.json").rmdir()
+
 (DATA / "mailboxes.json").write_text("{broken")
 stop(start())
 check("an unreadable settings file is kept, not overwritten", any("broken" in p.name for p in DATA.iterdir()))
+check("the last backup takes its place", [m["id"] for m in config()["items"]] == [home["id"], searched["id"]], config())
 sys.exit(1 if failures else 0)

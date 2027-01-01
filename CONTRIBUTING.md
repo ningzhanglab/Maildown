@@ -30,6 +30,7 @@ The end-to-end test runs on Linux, because the same code also builds against Web
 sudo apt-get install libwebkit2gtk-4.1-dev libxdo-dev xvfb xdotool
 cargo test --locked
 cargo build --locked
+node tests/ui.mjs
 xvfb-run -a -s "-screen 0 1240x800x24" python3 tests/smoke.py
 ```
 
