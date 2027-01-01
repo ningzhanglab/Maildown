@@ -47,15 +47,20 @@ const LOGIN_GRACE: Duration = Duration::from_secs(10);
 const BOUNCE: Duration = Duration::from_millis(1500);
 /// 退回邮箱一直没载入完时，最多把后来的跳转算作自动跳转这么久。
 const HANDOFF_GAP: Duration = Duration::from_secs(30);
-// 休眠规则。除了正在看的，最多再留一个最近看过的邮箱，更早的马上休眠。
+// 休眠规则。平时只有正在看的邮箱醒着，别的一切走就休眠。
 /// 窗口关闭后的全部邮箱；登录被拒绝和没打开的页面。
 const SOON: Duration = Duration::from_secs(60);
-/// 最近看过的那一个，方便来回切换。
-const RECENT: Duration = Duration::from_secs(5 * 60);
+/// 刚切走的那一个稍等一下，点错了马上切回来时不必重新载入。
+const RECENT: Duration = Duration::from_secs(10);
 /// 正在看的邮箱，窗口却一直被完全挡住、最小化或锁屏。
 const AWAY: Duration = Duration::from_secs(10 * 60);
 /// 登录途中的页面。留得久一些：你可能正去别的邮箱找验证码。
 const SIGNING_IN: Duration = Duration::from_secs(15 * 60);
+/// 网页开得越久，占的内存往往越多。正在看的邮箱开了 `LONG` 以后，如果有 `UNUSED` 这么久没用这个软件，就重新打开一次。
+const LONG: Duration = Duration::from_secs(60 * 60);
+const UNUSED: Duration = Duration::from_secs(30 * 60);
+/// 多久检查一次。
+const EVERY: Duration = Duration::from_secs(10);
 const TOUCHED: &str = include_str!("page/touched.js");
 const UNFINISHED: &str = include_str!("page/unfinished.js");
 const CRASH_GAP: Duration = Duration::from_secs(30);
@@ -121,6 +126,8 @@ struct Status {
     stale: bool,
     /// 从什么时候起没再显示。
     left: Option<Instant>,
+    /// 网页打开的时间。
+    opened: Option<Instant>,
     downloads: u32,
     /// 休眠前所在的页面。
     resume: Option<String>,
@@ -162,6 +169,8 @@ enum Msg {
     /// 定时检查哪些邮箱可以休眠。
     Tick,
     Sleep(Uuid),
+    /// 重新打开正在看的邮箱，释放慢慢涨上去的内存。
+    Refresh(Uuid),
     #[cfg(target_os = "macos")]
     Native(usize, mac::Notice),
     /// 网页声明的图标地址。
@@ -198,6 +207,8 @@ struct App {
     hidden: bool,
     /// 从什么时候起看不见窗口。
     away: Option<Instant>,
+    /// 从什么时候起没在用这个软件（焦点在别的软件上）。
+    unused: Option<Instant>,
     /// 正在看的邮箱已休眠，要尽快发现窗口重新可见。
     watch: Arc<AtomicBool>,
     /// 测试时假装窗口被挡住。
@@ -516,6 +527,7 @@ impl App {
         mac::forget_pages(&view);
         self.views.insert(id, view);
         self.opened.insert(id);
+        self.status.entry(id).or_default().opened = Some(Instant::now());
         self.start_loading(id);
         Ok(())
     }
@@ -570,7 +582,7 @@ impl App {
             // 看一眼不常用的邮箱，或停在登录页的邮箱，不影响最近常用的那个。
             let newer = |other: &Uuid| *other != id && !rare(*other) && self.config.selected != Some(*other)
                 && self.status.get(other).is_some_and(|o| o.left > s.left && !o.dead() && !o.elsewhere());
-            let limit = if rare(id) || Self::pressed() || self.views.keys().any(newer) { Duration::ZERO } else if self.hidden { SOON } else { RECENT };
+            let limit = if rare(id) || Self::pressed() || self.views.keys().any(newer) { Duration::ZERO } else { RECENT };
             (s.left, limit)
         };
         if s.dead() { limit = limit.min(SOON) }
@@ -608,6 +620,7 @@ impl App {
     fn tick(&mut self) {
         self.look();
         self.doze();
+        self.freshen();
         if !self.config.pending_delete.is_empty() { self.purge() }
         if !self.hidden { self.check_updates(false) }
         // 窗口关着、邮箱都休眠了，界面也不必留着。界面要在网页下层，所以还有网页时不能重建。
@@ -628,8 +641,31 @@ impl App {
         }
     }
 
+    fn can_refresh(&self, id: Uuid) -> bool {
+        let long = |since: Option<Instant>, limit| since.is_some_and(|t| t.elapsed() >= Self::scaled(limit));
+        self.config.selected == Some(id) && !self.covered && !self.hidden && !self.popups.any(id) && long(self.unused, UNUSED)
+            && self.status.get(&id).is_some_and(|s| s.place == Some(Place::Mail) && !s.loading && !s.dead() && s.downloads == 0 && long(s.opened, LONG))
+    }
+
+    /// 开了很久、又有一阵没用时，重新打开正在看的邮箱。有没写完的内容，或刚滚动、移动过鼠标，就不动。
+    fn freshen(&self) {
+        let Some(id) = self.config.selected.filter(|id| self.can_refresh(*id)) else { return };
+        let (Some(view), Some(script)) = (self.views.get(&id), self.status[&id].question()) else { return };
+        let script = format!("(window.__maildownIdle?.() ?? 0) < {} ? 'active' : {script}", Self::scaled(UNUSED).as_millis());
+        let proxy = self.proxy.clone();
+        let _ = view.evaluate_script_with_callback(&script, move |answer| if answer == "\"safe\"" { let _ = proxy.send_event(Msg::Refresh(id)); });
+    }
+
     fn sleep(&mut self, id: Uuid) {
         if !self.can_sleep(id) { return }
+        self.release(id);
+        if self.config.selected == Some(id) && !self.hidden { self.watch.store(true, Ordering::Relaxed) }
+        #[cfg(debug_assertions)]
+        println!("SLEEP {id}");
+    }
+
+    /// 关掉网页，记下所在的页面，以便再次打开。
+    fn release(&mut self, id: Uuid) {
         let Some(view) = self.views.remove(&id) else { return };
         let Some(s) = self.status.get_mut(&id) else { return };
         // 登录走到一半的网址不能接着用，从邮箱首页重新开始。
@@ -637,9 +673,6 @@ impl App {
         (s.place, s.site, s.stale, s.loading, s.failed, s.rejected) = (None, None, false, false, false, false);
         s.attempt += 1;
         Self::end(view);
-        if self.config.selected == Some(id) && !self.hidden { self.watch.store(true, Ordering::Relaxed) }
-        #[cfg(debug_assertions)]
-        println!("SLEEP {id}");
     }
 
     /// 窗口关闭后留在后台，正在看的邮箱也可以休眠。
@@ -867,6 +900,8 @@ impl App {
             #[cfg(debug_assertions)]
             "windows" => println!("JS {}", self.popups.count() + 1),
             #[cfg(debug_assertions)]
+            "unused" => self.unused = Some(Instant::now()),
+            #[cfg(debug_assertions)]
             "occlude" => self.occluded = arg == true,
             #[cfg(debug_assertions)]
             "reveal" => { self.reveal(); }
@@ -994,6 +1029,13 @@ impl App {
             Msg::Popup(window, event) => { self.popups.handle(window, event); self.doze(); return }
             Msg::Tick => { self.tick(); return }
             Msg::Sleep(id) => { self.sleep(id); return }
+            Msg::Refresh(id) => {
+                if !self.can_refresh(id) { return }
+                self.release(id);
+                #[cfg(debug_assertions)]
+                println!("REFRESH {id}");
+                error = self.show(Some(id)).err();
+            }
             #[cfg(target_os = "macos")]
             Msg::Native(view, notice) => match notice {
                 mac::Notice::Closed => { self.popups.close_view(view); self.doze(); return }
@@ -1139,7 +1181,7 @@ fn main() {
     let popups = Popups::new((*event_loop).clone(), proxy.clone(), agent.clone());
     let mut app = App {
         window, proxy: proxy.clone(), ui: None, views: HashMap::new(), status: HashMap::new(), config, storage, opened: HashSet::new(), browser_open: false, next_check: 0, dir, agent, covered: false, notice: false,
-        system_zh: system_is_chinese(), popups, hidden: false, away: None, watch: Arc::default(),
+        system_zh: system_is_chinese(), popups, hidden: false, away: None, unused: None, watch: Arc::default(),
         #[cfg(debug_assertions)]
         occluded: false,
         icons: HashMap::new(),
@@ -1165,7 +1207,7 @@ fn main() {
         loop {
             std::thread::sleep(Duration::from_secs(1));
             waited += 1;
-            let due = waited >= App::scaled(Duration::from_secs(20)).as_secs() || watch.load(Ordering::Relaxed);
+            let due = waited >= App::scaled(EVERY).as_secs() || watch.load(Ordering::Relaxed);
             if due { waited = 0; if ticker.send_event(Msg::Tick).is_err() { return } }
         }
     });
@@ -1190,7 +1232,8 @@ fn main() {
                 app.push(error, None);
             }
             Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id != app.window.id() => { app.popups.close(window_id); app.doze() }
-            Event::WindowEvent { window_id, event: WindowEvent::Focused(true), .. } if window_id == app.window.id() => app.look(),
+            Event::WindowEvent { window_id, event: WindowEvent::Focused(true), .. } if window_id == app.window.id() => { app.unused = None; app.look() }
+            Event::WindowEvent { window_id, event: WindowEvent::Focused(false), .. } if window_id == app.window.id() => app.unused = Some(Instant::now()),
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.layout(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 app.remember_size();

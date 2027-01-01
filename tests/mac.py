@@ -215,7 +215,7 @@ def sleeping():
     app = start(a, draft, new, search, MAILDOWN_MINUTE="3")
     for m in (draft, new, search):
         do(app, "select", m["id"], 3)
-    check("an older mailbox goes to sleep", until(lambda: slept(a) == 1), output[-4:])
+    check("mailboxes you switch away from go to sleep", until(lambda: slept(a) == 1), output[-4:])
     check("drafts keep mailboxes awake", slept(draft) == slept(new) == 0, output[-4:])
     check("sleeping ends the web process", until(lambda: pages() == before + 4, 20), (before, pages()))
     visits = len(hits["/a"])
@@ -226,6 +226,13 @@ def sleeping():
     check("the current one sleeps when out of sight for long", until(lambda: slept(a) == 2, 45), output[-4:])
     do(app, "occlude", False, 0)
     check("it is back when the window shows", until(lambda: len(hits["/a"]) == visits + 2, 10), len(hits["/a"]))
+    visits = len(hits["/a"])
+    stop(app)
+    app = start(a, MAILDOWN_MINUTE="0.1")
+    time.sleep(5)
+    do(app, "unused", wait=0)
+    check("one left open for long is opened afresh", until(lambda: f"REFRESH {a['id']}" in output and len(hits["/a"]) == visits + 2, 15), (output[-3:], len(hits["/a"]) - visits))
+    check("without leaving a second web process", until(lambda: pages() <= before + 2, 20), describe())
     stop(app)
     left = until(lambda: pages() == before, 30)
 

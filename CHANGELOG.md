@@ -18,7 +18,8 @@ Only a maintainer decides when to make a release; until then, entries stay under
 - The sidebar can be resized by dragging its right edge ([#5](https://github.com/ningzhanglab/Maildown/pull/5)).
 - Mailboxes with the same name show their badge in the open sidebar too, and the selected one stands out more ([#5](https://github.com/ningzhanglab/Maildown/pull/5)).
 - New app icon ([#7](https://github.com/ningzhanglab/Maildown/pull/7)).
-- At most two mailboxes normally stay awake, and forgotten sign-in and failed pages are released too ([#3](https://github.com/ningzhanglab/Maildown/pull/3)).
+- Only the mailbox on screen normally stays awake. It is opened afresh after an hour when you are not using Maildown, because mail pages grow over time ([#7](https://github.com/ningzhanglab/Maildown/pull/7)).
+- Forgotten sign-in and failed pages are released too ([#3](https://github.com/ningzhanglab/Maildown/pull/3)).
 
 ### Fixed
 - Only text you wrote or a message you opened keeps a mailbox awake; text a mail site keeps by itself no longer does ([#7](https://github.com/ningzhanglab/Maildown/pull/7)).

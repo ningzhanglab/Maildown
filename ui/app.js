@@ -4,7 +4,7 @@ const TEXT = {
   zh: {
     add: '添加邮箱', back: '后退', reload: '刷新', settings: '邮箱设置', collapse: '收起侧边栏', expand: '展开侧边栏', mailboxes: '邮箱', resize: '拖动调整宽度，双击恢复默认',
     kind: '类型', work: '工作 Outlook', outlook: '个人 Outlook', custom: '其他', url: '网址', name: '名称', group: '分类', color: '标记色', order: '顺序', badge: '角标', badgeHint: '收起侧边栏时显示在图标右下角，最多两个字。留空时，图标相同的邮箱会自动标记。',
-    rare: '不常用', rareHint: '移到侧边栏底部，切走后马上休眠，节省内存。',
+    rare: '不常用', rareHint: '移到侧边栏底部，平时折叠起来。',
     chrome: '改用单独的浏览器窗口', chromeHint: '软件里登录不了时再勾选，用 Chrome、Edge 或 Brave 打开。',
     save: '保存', addShort: '添加', cancel: '取消', up: '上移', down: '下移', remove: '删除', removeSure: '确认删除',
     removeHint: '将移除这个邮箱，随后清除它在本机的登录数据。邮件不受影响。',
@@ -24,7 +24,7 @@ const TEXT = {
   en: {
     add: 'Add mailbox', back: 'Back', reload: 'Reload', settings: 'Mailbox settings', collapse: 'Collapse sidebar', expand: 'Expand sidebar', mailboxes: 'Mailboxes', resize: 'Drag to resize, double-click to reset',
     kind: 'Type', work: 'Work Outlook', outlook: 'Personal Outlook', custom: 'Other', url: 'Address', name: 'Name', group: 'Group', color: 'Marker', order: 'Order', badge: 'Badge', badgeHint: 'Shown on the icon when the sidebar is collapsed, up to 2 characters. Leave empty to mark only mailboxes with the same icon.',
-    rare: 'Rarely used', rareHint: 'Moves to the bottom of the sidebar and sleeps when you switch away.',
+    rare: 'Rarely used', rareHint: 'Moves to a folded section at the bottom of the sidebar.',
     chrome: 'Use a separate browser window', chromeHint: 'If you can’t sign in here. Opens Chrome, Edge or Brave.',
     save: 'Save', addShort: 'Add', cancel: 'Cancel', up: 'Move up', down: 'Move down', remove: 'Delete', removeSure: 'Confirm delete',
     removeHint: 'This removes the mailbox, then clears its sign-in data from this Mac. Your mail is not affected.',

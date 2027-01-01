@@ -48,6 +48,7 @@ PAGES = {
     "/two-links": """<title>Links</title><body style="margin:0">
         <a href="http://localhost:PORT/elsewhere" style="position:fixed;inset:0 0 50% 0">one</a>
         <a href="http://127.0.0.2:PORT/elsewhere" style="position:fixed;inset:50% 0 0 0">two</a>""",
+    "/scrolled": "<title>Scrolled</title><script>setInterval(() => window.dispatchEvent(new WheelEvent('wheel')), 500)</script>",
     "/expired": """<title>Expired</title><script>setTimeout(() => { location = "http://localhost:PORT/school" }, 300)</script>""",
 }
 hits, output, failures = {}, [], []
@@ -308,7 +309,7 @@ def slept(m):
     return output.count(f"SLEEP {m['id']}")
 
 
-# One minute lasts one second here: older mailboxes sleep at once, the latest after 5 s,
+# One minute lasts one second here: mailboxes sleep as soon as you switch away,
 # the current one after 10 s out of sight or 1 s with the window closed.
 g, h, k = mailbox("G", "工作", "/a"), mailbox("H", "工作", "/draft"), mailbox("K", "工作", "/b")
 m = mailbox("M", "工作", "/inbox")
@@ -317,11 +318,8 @@ app = start(MAILDOWN_MINUTE="1")
 do(app, "select", h["id"], 2)
 do(app, "select", k["id"], 2)
 do(app, "select", m["id"], 3)
-check("an older mailbox goes to sleep first", slept(g) == 1 and slept(k) == 0, output[-4:])
-before = pages(app)
-time.sleep(5)
-check("the latest one follows", slept(k) == 1, output[-4:])
-check("its web process is gone", pages(app) == before - 1, (before, pages(app)))
+check("mailboxes you switch away from go to sleep", slept(g) == slept(k) == 1, output[-4:])
+check("their web processes are gone", pages(app) == 3, pages(app))
 check("one with unfinished text stays awake", slept(h) == 0)
 time.sleep(5)
 check("the one on screen stays awake", slept(m) == 0)
@@ -351,14 +349,12 @@ check("the list works after that", config()["selected"] == k["id"], config())
 stop(app)
 
 slept_k, slept_g = slept(k), slept(g)
-# One minute lasts three seconds here: the latest mailbox stays for 15 s, older ones for 3 s.
 rare = dict(k, rare=True)
 (DATA / "mailboxes.json").write_text(json.dumps(dict(items=[g, rare, m], selected=g["id"], pendingDelete=[])))
 app = start(MAILDOWN_MINUTE="3")
 do(app, "select", k["id"], 2)
 do(app, "select", m["id"], 4)
-check("a rarely used mailbox sleeps at once", slept(k) == slept_k + 1, output[-4:])
-check("looking at one does not make the latest mailbox older", slept(g) == slept_g, output[-4:])
+check("a rarely used mailbox sleeps too", slept(k) == slept_k + 1, output[-4:])
 do(app, "update", dict(m, url="https://example.com/", rare=True), 1)
 do(app, "select", g["id"])
 click(60, 738)
@@ -407,7 +403,28 @@ app = run(*many)
 for m in many[1:]:
     do(app, "select", m["id"], .4)
 time.sleep(3)
-check("opening many in a row leaves two awake", [slept(m) for m in many] == [1, 1, 1, 1, 0, 0] and pages(app) == 3, pages(app))
+check("when opening many in a row, older ones sleep at once", [slept(m) for m in many] == [1, 1, 1, 1, 0, 0] and pages(app) == 3, pages(app))
+time.sleep(20)
+check("then only the one on screen stays awake", [slept(m) for m in many] == [1, 1, 1, 1, 1, 0] and pages(app) == 2, pages(app))
+stop(app)
+
+# An hour lasts six seconds here, and half an hour three.
+long_open = mailbox("Long open", "工作", "/a")
+app = run(long_open, drafted := mailbox("Drafted", "工作", "/draft"), MAILDOWN_MINUTE="0.1")
+visits = len(hits["/a"])
+time.sleep(5)
+check("a mailbox in use is not reloaded", len(hits["/a"]) == visits)
+do(app, "unused", wait=7)
+check("one left open for long is opened afresh", len(hits["/a"]) == visits + 1 and output.count(f"REFRESH {long_open['id']}") == 1, output[-3:])
+do(app, "select", drafted["id"], 8)
+do(app, "unused", wait=6)
+check("but not with unfinished text", f"REFRESH {drafted['id']}" not in output, output[-3:])
+stop(app)
+browsing = mailbox("Browsing", "工作", "/scrolled")
+app = run(browsing, MAILDOWN_MINUTE="0.1")
+time.sleep(5)
+do(app, "unused", wait=8)
+check("nor while you scroll it from another app", f"REFRESH {browsing['id']}" not in output, output[-3:])
 stop(app)
 
 signing = mailbox("Signing in", "工作", "/sign-in")
