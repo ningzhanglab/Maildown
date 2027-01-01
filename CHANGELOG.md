@@ -15,4 +15,4 @@ Only a maintainer decides when to make a release; until then, entries stay under
 ## Unreleased
 
 ### Added
-- Maildown, a Mac app that keeps several mailboxes in one window with separate sign-ins, a collapsible sidebar, site icons, and English and Chinese (PR_LINK).
+- Maildown, a Mac app that keeps several mailboxes in one window with separate sign-ins, a collapsible sidebar, site icons, and English and Chinese ([#1](https://github.com/ningzhanglab/Maildown/pull/1)).
