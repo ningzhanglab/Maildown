@@ -1227,6 +1227,9 @@ fn main() {
     fs::create_dir_all(&dir).expect("无法创建数据目录");
     #[cfg(unix)]
     { use std::os::unix::fs::PermissionsExt; let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)); }
+    // Chromium 只认真实路径，不认经过替身的。
+    #[cfg(feature = "chromium")]
+    let dir = dir.canonicalize().unwrap_or(dir);
     let (storage, config): (_, Config) = Storage::load(&dir);
 
     let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();

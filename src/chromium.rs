@@ -161,7 +161,7 @@ impl Chromium {
             external_message_pump: 1,
             root_cache_path: path(root.clone()),
             cache_path: path(root.join("Default")),
-            log_file: path(dir.join("chromium.log")),
+            log_severity: LogSeverity::ERROR,
             persist_session_cookies: 1,
             ..Default::default()
         };

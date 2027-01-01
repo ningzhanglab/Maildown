@@ -17,6 +17,13 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin && rustup default stable
       - run: which ninja || brew install ninja
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: cef-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: cef-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
       - name: Test build
         run: |
           set -o pipefail
@@ -33,7 +40,6 @@ jobs:
           set -o pipefail
           python3 tests/mac.py 2> >(tee err.txt >&2) || { echo "::error title=stderr::$(grep -v 'network_service_instance_impl\|gpu_process_host' err.txt | head -c 3000 | tr '\n' ' ')"; exit 1; }
       - name: Build the app
-        if: always()
         run: |
           scripts/build-cef.sh
           du -sh "dist/Maildown CEF.app"
