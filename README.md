@@ -8,6 +8,10 @@
 
 Use Outlook at two universities? Give each account a name and click the school’s name in the sidebar to switch between them. You stay signed in to both and keep the familiar web interface of Outlook, Gmail or your school’s mail service.
 
+<img src="docs/images/sidebar.png" alt="Maildown with a school mailbox and two Gmail accounts in the sidebar. The school’s Outlook is open.">
+
+<sub>Names, messages and pictures are covered in these screenshots.</sub>
+
 ## Download and install
 
 You’ll need **a Mac with Apple silicon running macOS 14 or later**. To check, open the Apple menu in the top-left corner and choose **About This Mac**.
@@ -53,6 +57,17 @@ Click **Add mailbox**, choose the account type, give it a name you’ll recogniz
 Click **Add mailbox** again for your second account. If your school or Google blocks sign-in or requires a passkey, go to **Mailbox settings** and check **Use a separate browser window**. Click **Save**, then **Open window**. You’ll need Chrome, Edge or Brave installed.
 
 ## Using Maildown
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/gmail.png" alt="A second Gmail account, with the Rarely used section open."></td>
+<td width="50%"><img src="docs/images/compact.png" alt="The sidebar reduced to icons."></td>
+</tr>
+<tr>
+<td>Switch accounts with one click. Badges tell two Gmail accounts apart.</td>
+<td>Shrink the sidebar to icons for more room.</td>
+</tr>
+</table>
 
 - **Tell accounts apart.** Add badges to similar mailboxes and switch with `⌘1` through `⌘9`. Tuck rarely used accounts into a collapsible section at the bottom of the sidebar.
 - **Free up memory.** Idle pages go to sleep. Maildown keeps a page open when it detects a draft or an attachment download in progress.

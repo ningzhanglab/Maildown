@@ -8,6 +8,10 @@
 
 两所学校都用 Outlook？在 Maildown 里给它们分别取名，点一下左侧的校名就能切换，不用退出一个账号再登录另一个。打开的还是你熟悉的 Outlook、Gmail 或学校邮箱网页。
 
+<img src="docs/images/sidebar.png" alt="Maildown 的侧边栏里有一个学校邮箱和两个 Gmail，当前打开的是学校的 Outlook。">
+
+<sub>截图里的姓名、邮件内容和头像都已遮盖。</sub>
+
 ## 下载和安装
 
 适用于 **Apple 芯片的 Mac，macOS 14 或更高版本**。点屏幕左上角的苹果菜单 →「关于本机」就能查看。
@@ -53,6 +57,17 @@ Maildown 尚未经过 Apple 公证。请先双击打开一次。如果被拦截�
 再点一次 **添加邮箱** 就能登录第二个账号。若学校或 Google 拒绝登录，或要求使用通行密钥，在 **邮箱设置** 里勾选 **改用单独的浏览器窗口**，保存后点 **打开窗口**。需要已安装 Chrome、Edge 或 Brave。
 
 ## 用起来有什么不同？
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/gmail.png" alt="第二个 Gmail，侧边栏底部展开了“不常用”。"></td>
+<td width="50%"><img src="docs/images/compact.png" alt="侧边栏收起后只显示图标。"></td>
+</tr>
+<tr>
+<td>点一下就能切换账号，角标用来区分两个 Gmail。</td>
+<td>侧边栏可以收成图标，给邮件多留些地方。</td>
+</tr>
+</table>
 
 - **一眼分清账号。** 给相似的邮箱加上角标，按 `⌘1` 到 `⌘9` 快速切换。不常用的邮箱可以折叠在侧边栏底部。
 - **闲置时少占内存。** 用不到的网页会自动休眠。检测到正在写信或下载附件时，Maildown 会保留页面。
