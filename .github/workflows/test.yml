@@ -1,0 +1,53 @@
+name: Tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  mac:
+    name: Mac
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin && rustup default stable
+      - name: Unit tests
+        run: cargo test --locked && node tests/ui.mjs
+      - name: End-to-end test
+        run: |
+          cargo build --locked
+          scripts/bundle.sh target/debug/maildown
+          codesign --force --sign - dist/Maildown.app
+          python3 tests/mac.py
+      - name: Build the app
+        run: |
+          scripts/build-mac.sh
+          codesign --verify --strict dist/Maildown.app
+          lipo -archs dist/Maildown.app/Contents/MacOS/Maildown | grep -x arm64
+          cd dist && ditto -c -k --keepParent Maildown.app Maildown.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Maildown
+          path: dist/Maildown.zip
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: dist/screenshots
+          if-no-files-found: ignore
+  linux:
+    name: Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev xvfb xdotool x11-apps
+      - run: cargo test --locked && node tests/ui.mjs && cargo build --locked
+      - run: xvfb-run -a -s "-screen 0 1240x800x24" python3 tests/smoke.py

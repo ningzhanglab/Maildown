@@ -212,7 +212,7 @@ struct App {
     /// 正在看的邮箱已休眠，要尽快发现窗口重新可见。
     watch: Arc<AtomicBool>,
     /// 测试时假装窗口被挡住。
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(debug_assertions)]
     occluded: bool,
     /// 图标版本，变化时界面会重新取图。
     icons: HashMap<Uuid, u64>,
@@ -229,10 +229,9 @@ struct App {
 fn open_outside(url: &str) {
     let lower = url.to_ascii_lowercase();
     if ["http://", "https://", "mailto:"].iter().any(|p| lower.starts_with(p)) {
-        #[cfg(target_os = "macos")]
+        // 测试时只记下来，不真的打开浏览器。
+        if cfg!(debug_assertions) || cfg!(not(target_os = "macos")) { println!("OUTSIDE {url}"); return }
         let _ = Command::new("/usr/bin/open").arg(url).spawn();
-        #[cfg(not(target_os = "macos"))]
-        println!("OUTSIDE {url}");
     }
 }
 
@@ -553,10 +552,12 @@ impl App {
     }
 
     fn visible(&self) -> bool {
+        #[cfg(debug_assertions)]
+        if self.occluded { return false }
         #[cfg(target_os = "macos")]
         return !self.hidden && mac::visible(&self.window);
         #[cfg(not(target_os = "macos"))]
-        return !self.hidden && !self.occluded;
+        return !self.hidden;
     }
 
     /// 系统内存是否紧张。
@@ -900,7 +901,15 @@ impl App {
             "notice" => { self.notice = arg == true; self.layout() }
             #[cfg(debug_assertions)]
             "hide" => self.hide(),
-            #[cfg(all(debug_assertions, not(target_os = "macos")))]
+            // 在界面里或正在看的网页里运行一段脚本，并记下结果。
+            #[cfg(debug_assertions)]
+            "ui" | "page" => {
+                let view = if name == "ui" { self.ui.as_ref() } else { self.config.selected.and_then(|id| self.views.get(&id)) };
+                if let Some(view) = view { let _ = view.evaluate_script_with_callback(arg.as_str().unwrap_or(""), |answer| println!("JS {answer}")); }
+            }
+            #[cfg(debug_assertions)]
+            "windows" => println!("JS {}", self.popups.count() + 1),
+            #[cfg(debug_assertions)]
             "occlude" => self.occluded = arg == true,
             #[cfg(debug_assertions)]
             "reveal" => { self.reveal(); }
@@ -1177,7 +1186,7 @@ fn main() {
     let mut app = App {
         window, proxy: proxy.clone(), ui: None, views: HashMap::new(), status: HashMap::new(), config, storage, opened: HashSet::new(), browser_open: false, quitting: Quitting::default(), dir, agent, covered: false, notice: false,
         system_zh: system_is_chinese(), popups, hidden: false, away: None, watch: Arc::default(),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(debug_assertions)]
         occluded: false,
         icons: HashMap::new(),
         #[cfg(target_os = "macos")]
