@@ -1,0 +1,54 @@
+# Publishes a version after all tests pass. Started by a maintainer only: push a tag such as v2.10.0,
+# or use "Run workflow" on the main branch. See "Releasing" in CONTRIBUTING.md.
+name: Release
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+concurrency:
+  group: release
+jobs:
+  check:
+    name: Ready to release
+    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: version
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release-notes.py "$TAG" > /dev/null
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+          git merge-base --is-ancestor HEAD origin/main || { echo "::error::Only commits on main can be released."; exit 1; }
+          if gh release view "v$version" > /dev/null 2>&1; then echo "::error::Version $version is already released."; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+  test:
+    needs: check
+    uses: ./.github/workflows/test.yml
+  publish:
+    name: Publish
+    needs: [check, test]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      # The very app the Mac job built and checked.
+      - uses: actions/download-artifact@v8
+        with:
+          name: Maildown
+      - env:
+          VERSION: ${{ needs.check.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv Maildown.zip "Maildown-$VERSION.zip"
+          python3 scripts/release-notes.py "$VERSION" > notes.md
+          gh release create "v$VERSION" "Maildown-$VERSION.zip" --title "Maildown $VERSION" --notes-file notes.md --target "$GITHUB_SHA"

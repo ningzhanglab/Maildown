@@ -150,7 +150,8 @@ impl Popups {
     }
 
     pub fn close(&self, id: WindowId) { self.handle(id, PopupEvent::Close) }
-    pub fn each(&self, mut f: impl FnMut(Uuid, Option<Place>, &WebView)) { for p in self.open.borrow().values() { f(p.mailbox, p.place, &p.view) } }
+    #[cfg(debug_assertions)]
+    pub fn count(&self) -> usize { self.open.borrow().len() }
     pub fn any(&self, mailbox: Uuid) -> bool { self.open.borrow().values().any(|p| p.mailbox == mailbox) }
     pub fn close_all(&self, mailbox: Uuid) { self.close_where(|p| p.mailbox == mailbox) }
 

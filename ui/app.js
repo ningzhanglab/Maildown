@@ -4,7 +4,7 @@ const TEXT = {
   zh: {
     add: '添加邮箱', back: '后退', reload: '刷新', settings: '邮箱设置', collapse: '收起侧边栏', expand: '展开侧边栏', mailboxes: '邮箱', resize: '拖动调整宽度，双击恢复默认',
     kind: '类型', work: '工作 Outlook', outlook: '个人 Outlook', custom: '其他', url: '网址', name: '名称', group: '分类', color: '标记色', order: '顺序', badge: '角标', badgeHint: '收起侧边栏时显示在图标右下角，最多两个字。留空时，图标相同的邮箱会自动标记。',
-    rare: '不常用', rareHint: '移到侧边栏底部，切走后马上休眠，节省内存。',
+    rare: '不常用', rareHint: '移到侧边栏底部，平时折叠起来。',
     chrome: '改用单独的浏览器窗口', chromeHint: '软件里登录不了时再勾选，用 Chrome、Edge 或 Brave 打开。',
     save: '保存', addShort: '添加', cancel: '取消', up: '上移', down: '下移', remove: '删除', removeSure: '确认删除',
     removeHint: '将移除这个邮箱，随后清除它在本机的登录数据。邮件不受影响。',
@@ -17,14 +17,14 @@ const TEXT = {
     downloaded: '已存到“下载”：', downloadFailed: '下载没有完成，请重试：', offline: '没有连上，请检查网络。', slow: '页面载入很慢，可以点刷新重试。',
     settingsLocked: '设置文件读不出来，这次的改动不会保存。原文件没有动，请重新打开软件再试。', settingsRestored: '设置文件坏了或不见了，已恢复上一份备份。', settingsLost: '设置文件坏了，也没有备份。坏文件已另存，需要重新添加邮箱。',
     saveFailed: '没有保存成功，请检查磁盘空间。', cleaning: '正在清除已删除邮箱的登录数据，会自动重试。', cleaningBrowser: '请关掉已删除邮箱的浏览器窗口，之后才能清除登录数据。', cleaned: '登录数据已清除。',
-    quitTitle: '还有没写完的内容', quitText: (names) => `${names}里可能有没写完的邮件，或正在下载的文件。现在退出可能会丢失。`, stay: '返回查看', quitAnyway: '仍然退出',
+    update: (v) => `新版本 ${v}`, updateTip: '打开下载页面', updateFound: '有新版本，点下面那一行去下载。', upToDate: '已经是最新版本。', updateFailed: '没有查到，请稍后再试。',
     site: '当前网站', renameName: '双击重命名', renameGroup: '重命名分类',
     preset: { work: ['工作 Outlook', '工作'], outlook: ['个人 Outlook', '个人'], gmail: ['个人 Gmail', '个人'], custom: ['', '个人'] }, groups: {},
   },
   en: {
     add: 'Add mailbox', back: 'Back', reload: 'Reload', settings: 'Mailbox settings', collapse: 'Collapse sidebar', expand: 'Expand sidebar', mailboxes: 'Mailboxes', resize: 'Drag to resize, double-click to reset',
     kind: 'Type', work: 'Work Outlook', outlook: 'Personal Outlook', custom: 'Other', url: 'Address', name: 'Name', group: 'Group', color: 'Marker', order: 'Order', badge: 'Badge', badgeHint: 'Shown on the icon when the sidebar is collapsed, up to 2 characters. Leave empty to mark only mailboxes with the same icon.',
-    rare: 'Rarely used', rareHint: 'Moves to the bottom of the sidebar and sleeps when you switch away.',
+    rare: 'Rarely used', rareHint: 'Moves to a folded section at the bottom of the sidebar.',
     chrome: 'Use a separate browser window', chromeHint: 'If you can’t sign in here. Opens Chrome, Edge or Brave.',
     save: 'Save', addShort: 'Add', cancel: 'Cancel', up: 'Move up', down: 'Move down', remove: 'Delete', removeSure: 'Confirm delete',
     removeHint: 'This removes the mailbox, then clears its sign-in data from this Mac. Your mail is not affected.',
@@ -37,7 +37,7 @@ const TEXT = {
     downloaded: 'Saved to Downloads: ', downloadFailed: 'Download didn’t finish. Try again: ', offline: 'Couldn’t connect. Check your network.', slow: 'This page is slow to load. You can try Reload.',
     settingsLocked: 'The settings file can’t be read, so changes won’t be saved. The file was left as is. Reopen Maildown to try again.', settingsRestored: 'The settings file was damaged or missing. The last backup was restored.', settingsLost: 'The settings file is damaged and there is no backup. A copy was kept. Add your mailboxes again.',
     saveFailed: 'Your change wasn’t saved. Check your disk space.', cleaning: 'Clearing sign-in data of the deleted mailbox. This retries by itself.', cleaningBrowser: 'Close the deleted mailbox’s browser window so its sign-in data can be cleared.', cleaned: 'Sign-in data cleared.',
-    quitTitle: 'You have unfinished work', quitText: (names) => `${names} may have an unfinished message or a download in progress. Quitting now could lose it.`, stay: 'Go back', quitAnyway: 'Quit anyway',
+    update: (v) => `Version ${v} is out`, updateTip: 'Open the download page', updateFound: 'A new version is out. Use the button below to download it.', upToDate: 'You have the latest version.', updateFailed: 'Couldn’t check. Try again later.',
     site: 'Current site', renameName: 'Double-click to rename', renameGroup: 'Rename group',
     preset: { work: ['Work Outlook', 'Work'], outlook: ['Personal Outlook', 'Personal'], gmail: ['Personal Gmail', 'Personal'], custom: ['', 'Personal'] },
     groups: { 工作: 'Work', 个人: 'Personal', 学校: 'School', 其他: 'Other' },
@@ -90,7 +90,6 @@ function showNote() {
 window.update = (next) => {
   // 主程序收起了表单（已保存，或用快捷键切换了邮箱），这里跟着收起。
   if (state.covered && !next.covered) form.hidden = true
-  if (next.quit) form.hidden = true // 退出前的提示优先
   state = next
   if (next.lang !== lang) { lang = next.lang; translate() }
   if (next.error && !form.hidden) $('error').textContent = t(next.error)
@@ -107,6 +106,12 @@ function render() {
   const item = current()
   document.querySelectorAll('[data-do]').forEach((b) => { b.hidden = item?.mode !== 'inside' })
   $('edit').hidden = !item
+  $('update').hidden = !state.update
+  if (state.update) {
+    $('update').lastChild.textContent = t('update')(state.update)
+    $('update').title = state.collapsed ? `${t('update')(state.update)}\n${t('updateTip')}` : t('updateTip')
+    $('update').ariaLabel = t('update')(state.update)
+  }
   $('add').hidden = !state.items.length // 首页已有同样的按钮
   $('panel').hidden = !form.hidden
   $('site').hidden = !item?.site || state.covered
@@ -235,18 +240,7 @@ function rename(node, value, max, save) {
   box.focus()
   box.select()
 }
-// 退出前发现没写完的内容。
-function quitPanel() {
-  const names = state.items.filter((m) => state.quit.includes(m.id)).map((m) => [m.name, twin(m)].filter(Boolean).join(' '))
-  const list = lang === 'zh' ? names.map((n) => `“${n}”`).join('、') : new Intl.ListFormat('en').format(names)
-  const stay = el('button', { className: 'primary', textContent: t('stay'), onclick: () => send('stay') })
-  const shown = $('panel').querySelector('.choice')
-  $('panel').replaceChildren(el('h1', { textContent: t('quitTitle') }), el('p', { textContent: t('quitText')(list) }),
-    el('div', { className: 'choice' }, stay, el('button', { textContent: t('quitAnyway'), onclick: () => send('quitAnyway') })))
-  if (!shown) stay.focus({ focusVisible: false })
-}
 function panel(item) {
-  if (state.quit) return quitPanel()
   const icon = item?.icon != null ? [el('img', { src: `/icon/${item.id}?${item.icon}`, alt: '', draggable: false, onerror: (e) => e.target.remove() })]
     : item ? [] : [el('img', { className: 'app', src: '/app-icon.png', alt: '', draggable: false })]
   const show = (title, text, label, fn) => $('panel').replaceChildren(...icon, el('h1', { textContent: title }), el('p', { textContent: text }), el('button', { className: 'primary', textContent: label, onclick: fn }))
@@ -320,15 +314,14 @@ form.addEventListener('submit', (e) => {
   send(editing ? 'update' : 'add', editing ? { id: editing, by: moved, ...data } : data)
 })
 document.addEventListener('keydown', (e) => {
-  if (e.key !== 'Escape' || e.isComposing) return
-  if (state.quit) send('stay')
-  else if (!form.hidden) closeForm()
+  if (e.key === 'Escape' && !e.isComposing && !form.hidden) closeForm()
 })
 for (const list of ['list', 'rareList']) $(list).addEventListener('mousedown', () => { pressed = true })
 $('rareToggle').onclick = () => send('rareOpen', !state.rareOpen)
 window.addEventListener('mouseup', () => setTimeout(() => { if (pressed) { pressed = false; render() } }))
 $('collapse').onclick = () => send('collapse')
 $('cancel').onclick = closeForm
+$('update').onclick = () => send('download')
 $('add').onclick = () => openForm()
 $('edit').onclick = () => openForm(current())
 $('up').onclick = () => shift(-1)

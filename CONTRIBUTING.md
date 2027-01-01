@@ -22,6 +22,28 @@ Use Git history for routine edits. Update [CHANGELOG.md](CHANGELOG.md) when a ch
 
 Do not submit passwords, tokens, personal or confidential data, or material you do not have rights to publish.
 
+## Building
+
+On a Mac with [Rust](https://rustup.rs) and the Xcode Command Line Tools:
+
+```sh
+rustup target add aarch64-apple-darwin
+scripts/build-mac.sh
+```
+
+The app is written to `dist/Maildown.app`. `scripts/cross-build.sh` builds the same app on Linux; its header lists the tools it needs.
+
+The app was first called MailShelf. Its settings folder (`~/Library/Application Support/MailShelf`) and bundle identifier keep that name on purpose, because changing them would lose existing mailboxes and sign-ins.
+
+## Releasing
+
+Only a maintainer decides when to release.
+
+1. In a pull request, set the version in `Cargo.toml`, `Cargo.lock` and `mac/Info.plist`, and rename `## Unreleased` in `CHANGELOG.md` to `## [version] - YYYY-MM-DD` with a new, empty `## Unreleased` above it. `python3 scripts/release-notes.py` tells you if something is missing.
+2. Merge it, then open **Actions → Release → Run workflow** on `main`, or push a tag such as `v2.10.0`.
+
+GitHub then runs all tests, builds the app on a Mac and publishes it. Nothing is published if a test fails or the version already exists.
+
 ## Project-specific checks
 
 The end-to-end test runs on Linux, because the same code also builds against WebKitGTK. On Ubuntu 24.04:
@@ -34,6 +56,15 @@ node tests/ui.mjs
 xvfb-run -a -s "-screen 0 1240x800x24" python3 tests/smoke.py
 ```
 
-It does not cover the Mac-only parts: menus, window controls, pop-up windows, downloads and real Outlook or Gmail sign-in. Check those by hand on a Mac and say so in the pull request.
+On a Mac:
+
+```sh
+cargo build --locked
+scripts/bundle.sh target/debug/maildown
+codesign --force --sign - dist/Maildown.app
+python3 tests/mac.py
+```
+
+GitHub runs both for every pull request. They use a fake mailbox, so they do not cover real Outlook or Gmail sign-in, nor menus, window controls and downloads. Check those by hand on a Mac and say so in the pull request.
 
 When you add interface text, add it to both `zh` and `en` in `ui/app.js`. Menu text is in `build_menu` in `src/main.rs`.

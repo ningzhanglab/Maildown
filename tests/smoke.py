@@ -24,6 +24,8 @@ HOME = Path(tempfile.mkdtemp())
 DATA = HOME / "maildown-data"
 DATA.mkdir()
 GIF = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff!\xf9\x04\x01\x00\x00\x00\x00,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;"
+# As if you had typed in the page's first editor.
+WROTE = "<script>document.querySelector('textarea,[contenteditable]').dispatchEvent(new InputEvent('input', { bubbles: true }))</script>"
 PAGES = {
     "/popups": """<title>Popups</title><body style="margin:0">
         <div style="position:fixed;inset:0 0 66% 0" onclick="open('/compose', '', 'width=500,height=400')">compose</div>
@@ -32,29 +34,44 @@ PAGES = {
     "/compose": """<title>Compose</title><body style="margin:0">
         <a target="_blank" href="https://example.com/from-popup" style="position:fixed;inset:0">link</a>""",
     "/signed-in": "<title>Done</title><script>setTimeout(() => window.close(), 600)</script>",
-    "/draft": "<title>Draft</title><textarea>An unfinished message</textarea>",
+    "/draft": "<title>Draft</title><textarea>An unfinished message</textarea>" + WROTE,
     "/search": """<title>Search</title><input type="text" aria-label="Search mail" value="budget">
         <input type="search" value="budget"><textarea style="display:none"></textarea>""",
     "/empty-message": '<title>New</title><div contenteditable style="width:500px;height:300px"></div>',
-    "/minimized": '<title>Minimized</title><div style="display:none"><div contenteditable="true">Dear all</div></div>',
+    "/minimized": '<title>Minimized</title><div style="display:none"><div contenteditable="true">Dear all</div></div>' + WROTE,
+    # What a mail site may keep around by itself.
+    "/untouched": """<title>Untouched</title><div style="display:none"><textarea>template</textarea><div contenteditable>signature</div>
+        <input name="subjectbox" value="old"></div>""",
     "/framed": """<title>Framed</title><body style="margin:0">
         <iframe src="http://localhost:PORT/editor" style="position:fixed;inset:0;width:100%;height:100%;border:0"></iframe>""",
     "/editor": '<body style="margin:0"><textarea style="position:fixed;inset:0;width:100%;height:100%"></textarea>',
     "/two-links": """<title>Links</title><body style="margin:0">
         <a href="http://localhost:PORT/elsewhere" style="position:fixed;inset:0 0 50% 0">one</a>
         <a href="http://127.0.0.2:PORT/elsewhere" style="position:fixed;inset:50% 0 0 0">two</a>""",
-    "/frozen": "<title>Frozen</title><script>setTimeout(() => { while (true) {} }, 1000)</script>",
-    "/write": """<title>Write</title><body style="margin:0">
-        <div style="position:fixed;inset:0" onclick="open('/draft', '', 'width=500,height=400')">write</div>""",
+    "/scrolled": "<title>Scrolled</title><script>setInterval(() => window.dispatchEvent(new WheelEvent('wheel')), 500)</script>",
     "/expired": """<title>Expired</title><script>setTimeout(() => { location = "http://localhost:PORT/school" }, 300)</script>""",
 }
 hits, output, failures = {}, [], []
+LOG = HOME / "stderr.txt"
+
+
+def crashed(kind, error, trace):
+    sys.__excepthook__(kind, error, trace)
+    log = LOG.read_text()[-500:] if LOG.exists() else ""
+    line = f"line {trace.tb_lineno}: {error} {output[-3:]} {log}"
+    if os.environ.get("GITHUB_ACTIONS"):
+        print("::error title=Linux test::" + line.replace("\n", " "))
+
+
+sys.excepthook = crashed
 
 
 def check(name, passed, detail=""):
     print("PASS" if passed else "FAIL", name, "" if passed else detail)
     if not passed:
         failures.append(name)
+        if os.environ.get("GITHUB_ACTIONS"):  # shown on the pull request, where the log is not
+            print(f"::error title=Linux test::{name} {str(detail)[-700:]}".replace("\n", " "))
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -69,6 +86,11 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", f"http://localhost:{server.server_port}/school")
             self.end_headers()
+            return
+        if self.path == "/release":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"tag_name": "v9999.1.0", "html_url": "https://example.com/not-this"}')
             return
         if self.path == "/silent" and len(hits["/silent"]) == 1:
             time.sleep(12)  # the first try gets no answer, the next one works
@@ -115,8 +137,16 @@ def config():
 
 def start(**env):
     app = subprocess.Popen([ROOT / "target/debug/maildown"], env={**os.environ, "HOME": str(HOME), **env},
-                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=LOG.open("a"), text=True)
     threading.Thread(target=lambda: output.extend(line.strip() for line in app.stdout), daemon=True).start()
+    # It answers once it is running. Slow machines take a while the first time.
+    app.stdin.write('{"do": "windows"}\n')
+    app.stdin.flush()
+    end = time.time() + 60
+    while "JS 1" not in output and time.time() < end:
+        time.sleep(.1)
+    if "JS 1" in output:
+        output.remove("JS 1")
     time.sleep(4)
     return app
 
@@ -279,7 +309,7 @@ def slept(m):
     return output.count(f"SLEEP {m['id']}")
 
 
-# One minute lasts one second here: older mailboxes sleep at once, the latest after 5 s,
+# One minute lasts one second here: mailboxes sleep as soon as you switch away,
 # the current one after 10 s out of sight or 1 s with the window closed.
 g, h, k = mailbox("G", "工作", "/a"), mailbox("H", "工作", "/draft"), mailbox("K", "工作", "/b")
 m = mailbox("M", "工作", "/inbox")
@@ -288,11 +318,8 @@ app = start(MAILDOWN_MINUTE="1")
 do(app, "select", h["id"], 2)
 do(app, "select", k["id"], 2)
 do(app, "select", m["id"], 3)
-check("an older mailbox goes to sleep first", slept(g) == 1 and slept(k) == 0, output[-4:])
-before = pages(app)
-time.sleep(5)
-check("the latest one follows", slept(k) == 1, output[-4:])
-check("its web process is gone", pages(app) == before - 1, (before, pages(app)))
+check("mailboxes you switch away from go to sleep", slept(g) == slept(k) == 1, output[-4:])
+check("their web processes are gone", pages(app) == 3, pages(app))
 check("one with unfinished text stays awake", slept(h) == 0)
 time.sleep(5)
 check("the one on screen stays awake", slept(m) == 0)
@@ -322,14 +349,12 @@ check("the list works after that", config()["selected"] == k["id"], config())
 stop(app)
 
 slept_k, slept_g = slept(k), slept(g)
-# One minute lasts three seconds here: the latest mailbox stays for 15 s, older ones for 3 s.
 rare = dict(k, rare=True)
 (DATA / "mailboxes.json").write_text(json.dumps(dict(items=[g, rare, m], selected=g["id"], pendingDelete=[])))
 app = start(MAILDOWN_MINUTE="3")
 do(app, "select", k["id"], 2)
 do(app, "select", m["id"], 4)
-check("a rarely used mailbox sleeps at once", slept(k) == slept_k + 1, output[-4:])
-check("looking at one does not make the latest mailbox older", slept(g) == slept_g, output[-4:])
+check("a rarely used mailbox sleeps too", slept(k) == slept_k + 1, output[-4:])
 do(app, "update", dict(m, url="https://example.com/", rare=True), 1)
 do(app, "select", g["id"])
 click(60, 738)
@@ -355,11 +380,11 @@ def run(*items, **env):
 
 
 # Unfinished work. All but the first are marked as rarely used, so they sleep as soon as nothing stops them.
-names = ["a", "search", "empty-message", "minimized", "framed"]
-home, searched, empty, minimized, framed = (dict(mailbox(n, "工作", f"/{n}"), rare=n != "a") for n in names)
+names = ["a", "search", "empty-message", "minimized", "framed", "untouched"]
+home, searched, empty, minimized, framed, untouched = (dict(mailbox(n, "工作", f"/{n}"), rare=n != "a") for n in names)
 unused = dict(mailbox("unused", "工作", "/framed"), rare=True)
-app = run(home, searched, empty, minimized, framed, unused)
-for m in (searched, empty, minimized, unused):
+app = run(home, searched, empty, minimized, framed, unused, untouched)
+for m in (searched, empty, minimized, unused, untouched):
     do(app, "select", m["id"], 2)
 do(app, "select", framed["id"], 2)
 click(600, 400)
@@ -369,6 +394,7 @@ check("words left in a search box do not keep a mailbox awake", slept(searched) 
 check("an open message without text keeps it awake", slept(empty) == 0)
 check("a minimized message keeps it awake", slept(minimized) == 0)
 check("an editor inside another site's frame keeps it awake", slept(framed) == 0 and f'ASKED {framed["id"]} "unsure"' in output)
+check("text the site keeps by itself does not", slept(untouched) == 1)
 check("a frame nobody used does not", slept(unused) == 1)
 stop(app)
 
@@ -377,7 +403,44 @@ app = run(*many)
 for m in many[1:]:
     do(app, "select", m["id"], .4)
 time.sleep(3)
-check("opening many in a row leaves two awake", [slept(m) for m in many] == [1, 1, 1, 1, 0, 0] and pages(app) == 3, pages(app))
+check("when opening many in a row, older ones sleep at once", [slept(m) for m in many] == [1, 1, 1, 1, 0, 0] and pages(app) == 3, pages(app))
+time.sleep(20)
+check("then only the one on screen stays awake", [slept(m) for m in many] == [1, 1, 1, 1, 1, 0] and pages(app) == 2, pages(app))
+stop(app)
+
+# An hour lasts six seconds here, and half an hour three.
+long_open = mailbox("Long open", "工作", "/a")
+app = run(long_open, drafted := mailbox("Drafted", "工作", "/draft"), MAILDOWN_MINUTE="0.1")
+visits = len(hits["/a"])
+time.sleep(5)
+check("a mailbox in use is not reloaded", len(hits["/a"]) == visits)
+do(app, "unused", wait=7)
+check("one left open for long is opened afresh", len(hits["/a"]) == visits + 1 and output.count(f"REFRESH {long_open['id']}") == 1, output[-3:])
+do(app, "unused", wait=0)
+for _ in range(80):
+    if output.count(f"REFRESH {long_open['id']}") == 2:
+        break
+    time.sleep(.1)
+do(app, "cover", True, 3)
+visits = len(hits["/a"])
+do(app, "cover", False, 3)
+check("closing the settings form brings it back", len(hits["/a"]) == visits + 1 and pages(app) == 2, (len(hits["/a"]) - visits, pages(app)))
+do(app, "select", drafted["id"], 8)
+do(app, "unused", wait=6)
+asked = output.count(f'ASKED {drafted["id"]} "busy"')
+check("but not with unfinished text", f"REFRESH {drafted['id']}" not in output, output[-3:])
+stop(app)
+app = run(drafted, home, MAILDOWN_MINUTE="6")
+do(app, "select", home["id"], 2)
+do(app, "occlude", True, 14)
+checks = output.count(f'ASKED {drafted["id"]} "busy"') - asked
+check("a mailbox with unfinished text is asked now and then, not all the time", 1 <= checks <= 4, checks)
+stop(app)
+browsing = mailbox("Browsing", "工作", "/scrolled")
+app = run(browsing, MAILDOWN_MINUTE="0.1")
+time.sleep(5)
+do(app, "unused", wait=8)
+check("nor while you scroll it from another app", f"REFRESH {browsing['id']}" not in output, output[-3:])
 stop(app)
 
 signing = mailbox("Signing in", "工作", "/sign-in")
@@ -466,55 +529,25 @@ click(165, 400, times=2)
 check("double-clicking the edge resets it", config()["sidebar"] is None, config())
 stop(app)
 
-# Quitting.
-def quits(app, wait=5):
-    try:
-        app.wait(wait)
-        return True
-    except subprocess.TimeoutExpired:
-        return False
-
-
-def run_zh(*items):
-    (DATA / "mailboxes.json").write_text(json.dumps(dict(items=items, selected=items[0]["id"], pendingDelete=[], lang="zh")))
-    return start()
-
-
-app = run(home, searched)
-do(app, "select", searched["id"], 2)
-do(app, "quit", wait=0)
-check("with nothing unfinished, it quits at once", quits(app))
-
-drafted = mailbox("Drafted", "工作", "/draft")
-app = run_zh(home, drafted)
-do(app, "select", drafted["id"], 2)
-do(app, "select", home["id"])
-do(app, "quit", wait=0)
-check("with a draft in another mailbox, it asks first", not quits(app, 3))
-click(600, 431)
-check("Go back opens the mailbox with the draft", app.poll() is None and config()["selected"] == drafted["id"], config())
-do(app, "quit", wait=2)
-click(685, 431)
-check("Quit anyway quits", quits(app))
-
-app = run_zh(drafted)
-do(app, "hide")
-do(app, "quit", wait=2)
-click(685, 431)
-check("it also asks when the window was closed", "QUIT 1" in output[-3:] and quits(app), output[-3:])
-
-writing = mailbox("Writing", "工作", "/write")
-app = run(writing)
-click(600, 400)
-do(app, "quit", wait=0)
-check("a draft in its own window counts too", len(windows()) == 1 and not quits(app, 3), windows())
+# New versions.
+releases = dict(MAILDOWN_RELEASES=f"http://127.0.0.1:{server.server_port}/release", MAILDOWN_MINUTE="3")
+app = run(home, **releases)
+check("a new version is found", config()["latest"] == "9999.1.0", config())
+click(60, 742)
+check("the notice opens the download page", output[-1] == "OUTSIDE https://github.com/ningzhanglab/Maildown/releases/latest", output[-2:])
 stop(app)
-
-app = run(mailbox("Frozen", "工作", "/frozen"))
-do(app, "quit", wait=0)
-check("a page that does not answer counts as unfinished", not quits(app, 5) and output[-1] == "QUIT 1", output[-2:])
-app.kill()
-app.wait()
+app = start(**releases)
+time.sleep(3)
+check("it asks once a day at most", len(hits["/release"]) == 1, hits["/release"])
+do(app, "checkUpdates")
+check("unless you ask it to", len(hits["/release"]) == 2, hits["/release"])
+do(app, "autoUpdates")
+stop(app)
+(DATA / "mailboxes.json").write_text(json.dumps(config() | dict(checked=0)))
+app = start(**releases)
+time.sleep(3)
+check("it never asks when that is turned off", len(hits["/release"]) == 2, hits["/release"])
+stop(app)
 
 # The settings file.
 app = run(home, searched)
