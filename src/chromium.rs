@@ -9,7 +9,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU64, Ordering}},
+    sync::{Mutex, OnceLock, atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering}},
     time::{Duration, Instant},
 };
 
@@ -77,9 +77,9 @@ thread_local! {
     /// Chromium 准备好之前要开的网页。
     static WAITING: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(vec![]) };
     static READY: Cell<bool> = const { Cell::new(false) };
-    /// 还没完全关掉的网页数。
-    static OPEN: Cell<usize> = const { Cell::new(0) };
 }
+/// 还没完全关掉的网页数。
+static OPEN: AtomicUsize = AtomicUsize::new(0);
 
 fn when_ready(start: impl FnOnce() + 'static) {
     if READY.get() { start() } else { WAITING.with(|w| w.borrow_mut().push(Box::new(start))) }
@@ -97,6 +97,8 @@ static AGAIN: AtomicBool = AtomicBool::new(false);
 
 /// 约定过一会儿让 Chromium 干活。新的约定会取代旧的。可在任何线程调用。
 fn schedule(delay_ms: i64) {
+    // 不论约了多久，都要定期照看，否则网页会一顿一顿的；没有网页时放慢，省电。
+    let delay_ms = delay_ms.min(if OPEN.load(Ordering::SeqCst) > 0 { 33 } else { 1000 });
     let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
     unsafe { dispatch_after_f(dispatch_time(0, delay_ms.max(0) * 1_000_000), &raw const _dispatch_main_q, turn as *mut c_void, work) }
 }
@@ -108,8 +110,7 @@ extern "C" fn work(turn: *mut c_void) {
     do_message_loop_work();
     WORKING.store(false, Ordering::SeqCst);
     if AGAIN.swap(false, Ordering::SeqCst) { schedule(0) }
-    // Chromium 没有另外约定时，也要定期照看；没有网页时放慢，省电。
-    else if turn == TURN.load(Ordering::SeqCst) { schedule(if OPEN.get() > 0 { 33 } else { 1000 }) }
+    else if turn == TURN.load(Ordering::SeqCst) { schedule(1000) }
 }
 
 wrap_browser_process_handler! {
@@ -216,7 +217,7 @@ impl Chromium {
     /// 等网页关完、登录状态存好，再退出。
     pub fn stop(self) {
         let end = Instant::now() + Duration::from_secs(3);
-        while OPEN.get() > 0 && Instant::now() < end { step() }
+        while OPEN.load(Ordering::SeqCst) > 0 && Instant::now() < end { step() }
         for _ in 0..10 { step() }
         shutdown();
     }
@@ -345,7 +346,7 @@ wrap_life_span_handler! {
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return };
-            OPEN.set(OPEN.get() + 1);
+            OPEN.fetch_add(1, Ordering::SeqCst);
             let page = &self.page.0;
             if browser.is_popup() != 0 {
                 page.popups.borrow_mut().insert(browser.identifier(), Popup { browser: browser.clone(), place: None, site: String::new(), title: String::new(), fresh: true });
@@ -371,7 +372,7 @@ wrap_life_span_handler! {
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
             let Some(browser) = browser else { return };
-            OPEN.set(OPEN.get().saturating_sub(1));
+            OPEN.fetch_sub(1, Ordering::SeqCst);
             let popup = self.page.0.popups.borrow_mut().remove(&browser.identifier());
             if popup.is_some() { self.page.send(Msg::Look) } else { self.page.0.browser.borrow_mut().take(); }
         }
