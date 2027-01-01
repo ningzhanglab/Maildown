@@ -7,6 +7,7 @@
 It covers what Linux cannot: Mac pop-ups, load failures, web storage, sleeping and quitting.
 Nothing here uses a real mailbox. Settings go to a temporary folder.
 """
+import base64
 import http.server
 import json
 import os
@@ -21,10 +22,16 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / "dist/Maildown.app/Contents/MacOS/Maildown"
+# MAILDOWN_ENGINE=chromium tests "Maildown CEF" instead.
+CHROMIUM = os.environ.get("MAILDOWN_ENGINE") == "chromium"
+NAME = "Maildown CEF" if CHROMIUM else "Maildown"
+APP = ROOT / f"dist/{NAME}.app/Contents/MacOS/{NAME}"
+# The interface has a web process of its own in WebKit, which is not counted for Chromium.
+UI = 0 if CHROMIUM else 1
+PROCESS = "Maildown CEF Helper .Renderer." if CHROMIUM else "com.apple.WebKit.WebContent"
 SHOTS = ROOT / "dist/screenshots"
 HOME = Path(tempfile.mkdtemp())
-DATA = HOME / "Library/Application Support/MailShelf"
+DATA = HOME / "Library/Application Support" / ("Maildown CEF" if CHROMIUM else "MailShelf")
 DATA.mkdir(parents=True)
 SHOTS.mkdir(parents=True, exist_ok=True)
 WROTE = "<script>document.querySelector('textarea').dispatchEvent(new InputEvent('input', { bubbles: true }))</script>"
@@ -126,21 +133,26 @@ def press(app, text):
 
 def shot(name):
     subprocess.run(["screencapture", "-x", str(SHOTS / f"{name}.png")], check=False)
+    if CHROMIUM and os.environ.get("GITHUB_ACTIONS"):
+        small = SHOTS / f"{name}.jpg"
+        subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "35", "-Z", "900", str(SHOTS / f"{name}.png"), "--out", str(small)], capture_output=True, check=False)
+        if small.exists() and small.stat().st_size < 45000:
+            print(f"::notice title=shot {name}::{base64.b64encode(small.read_bytes()).decode()}", flush=True)
 
 
 def pages():
     """Web page processes of every app. Nothing else on the test machine should start or stop any."""
-    found = subprocess.run(["pgrep", "-f", "com.apple.WebKit.WebContent"], capture_output=True, text=True).stdout.split()
+    found = subprocess.run(["pgrep", "-f", PROCESS], capture_output=True, text=True).stdout.split()
     return len(found)
 
 
 def pids():
-    return set(subprocess.run(["pgrep", "-f", "com.apple.WebKit.WebContent"], capture_output=True, text=True).stdout.split())
+    return set(subprocess.run(["pgrep", "-f", PROCESS], capture_output=True, text=True).stdout.split())
 
 
 def describe():
     """Age and memory of each web page process."""
-    found = subprocess.run("ps -axo etime=,rss=,comm= | grep WebKit.WebContent | grep -v grep | awk '{print $1, int($2/1024) \"MB\"}'", shell=True, capture_output=True, text=True)
+    found = subprocess.run("ps -axo etime=,rss=,comm= | grep -E 'WebKit.WebContent|Helper .Renderer' | grep -v grep | awk '{print $1, int($2/1024) \"MB\"}'", shell=True, capture_output=True, text=True)
     return found.stdout.split("\n")[:-1]
 
 
@@ -164,7 +176,7 @@ def sign_ins():
     do(app, "select", b["id"], 3)
     do(app, "reload", wait=2)
     check("mailboxes do not share sign-ins", hits["/b"][0] == "" and hits["/b"][-1] == "who=b", hits.get("/b"))
-    check("pages are told the Safari version", "Version/" in hits["agent"][-1] and "Safari/" in hits["agent"][-1], hits["agent"][-1])
+    check("pages are told a browser version", ("Chrome/" if CHROMIUM else "Version/") in hits["agent"][-1] and "Safari/" in hits["agent"][-1], hits["agent"][-1])
     check("the list is drawn", ask(app, "ui", "document.querySelectorAll('#list .box').length") == 2)
     shot("sidebar")
     system_quit(app)
@@ -173,10 +185,18 @@ def sign_ins():
     app = start()
     do(app, "select", a["id"], 2)
     check("sign-in survives a restart", hits["/a"][-1] == "who=a", hits["/a"])
-    do(app, "remove", b["id"], 0)
-    check("a deleted mailbox's sign-in data is removed while the app runs", until(lambda: config()["pendingDelete"] == [], 70), config())
-    do(app, "remove", a["id"], 0)
-    check("also for the mailbox on screen", until(lambda: config()["pendingDelete"] == [], 70), config())
+    if CHROMIUM:
+        do(app, "remove", b["id"], 2)
+        system_quit(app)
+        check("it quits after that", quits(app))
+        stop(app)
+        app = start()
+        check("a deleted mailbox's sign-in data is removed at the next start", until(lambda: config()["pendingDelete"] == [], 20) and not (DATA / "Chromium" / b["id"]).exists(), config())
+    else:
+        do(app, "remove", b["id"], 0)
+        check("a deleted mailbox's sign-in data is removed while the app runs", until(lambda: config()["pendingDelete"] == [], 70), config())
+        do(app, "remove", a["id"], 0)
+        check("also for the mailbox on screen", until(lambda: config()["pendingDelete"] == [], 70), config())
     stop(app)
 
 
@@ -221,7 +241,7 @@ def sleeping():
         do(app, "select", m["id"], 3)
     check("mailboxes you switch away from go to sleep", until(lambda: slept(a) == 1), output[-4:])
     check("drafts keep mailboxes awake", slept(draft) == slept(new) == 0, output[-4:])
-    check("sleeping ends the web process", until(lambda: pages() == before + 4, 20), (before, pages()))
+    check("sleeping ends the web process", until(lambda: pages() == before + 3 + UI, 20), (before, pages(), describe()))
     visits = len(hits["/a"])
     do(app, "select", a["id"], 3)
     check("it wakes up signed in", len(hits["/a"]) == visits + 1 and hits["/a"][-1] == "who=a", hits["/a"][-2:])
@@ -237,7 +257,7 @@ def sleeping():
     time.sleep(5)
     do(app, "unused", wait=0)
     check("one left open for long is opened afresh", until(lambda: f"REFRESH {a['id']}" in output and len(hits["/a"]) == visits + 2, 15), (output[-3:], len(hits["/a"]) - visits))
-    check("the old web process really ends", until(lambda: len(pids() & first) <= 1, 15), (sorted(first), sorted(pids()), describe()))
+    check("the old web process really ends", until(lambda: len(pids() & first) <= UI, 15), (sorted(first), sorted(pids()), describe()))
     stop(app)
     left = until(lambda: pages() == before, 30)
 

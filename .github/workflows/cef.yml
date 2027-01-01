@@ -1,0 +1,41 @@
+# Builds and tests the trial version that shows mail pages with Chromium.
+name: Maildown CEF
+on:
+  push:
+    branches: [cef]
+permissions:
+  contents: read
+concurrency:
+  group: cef
+  cancel-in-progress: true
+jobs:
+  cef:
+    name: CEF
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin && rustup default stable
+      - run: which ninja || brew install ninja
+      - name: Test build
+        run: |
+          set -o pipefail
+          scripts/build-cef.sh debug 2>&1 | tee log.txt || { echo "::error title=Build::$(grep -v 'Compiling\|Downloaded' log.txt | tail -25 | tr '\n' ' ' | cut -c1-3000)"; exit 1; }
+      - name: End-to-end test
+        env:
+          MAILDOWN_ENGINE: chromium
+        run: |
+          set -o pipefail
+          python3 tests/mac.py 2> >(tee err.txt >&2) || { echo "::error title=stderr::$(tail -c 2500 err.txt | tr '\n' ' ')"; exit 1; }
+      - name: Build the app
+        if: always()
+        run: |
+          scripts/build-cef.sh
+          du -sh "dist/Maildown CEF.app"
+          cd dist && ditto -c -k --keepParent "Maildown CEF.app" Maildown-CEF.zip && ls -l Maildown-CEF.zip
+          echo "::notice title=Size::$(du -sh 'Maildown CEF.app' | cut -f1) app, $(du -h Maildown-CEF.zip | cut -f1) zip"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: Maildown-CEF
+          path: dist/Maildown-CEF.zip
