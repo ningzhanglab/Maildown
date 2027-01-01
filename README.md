@@ -12,7 +12,7 @@ It is a focused browser, not a mail client: there is no combined inbox, search a
 
 - A separate sign-in for every mailbox
 - A sidebar with groups (Personal and Work by default) and each site's own icon
-- A collapsed sidebar with icons only, where you can give each mailbox its own badge
+- A collapsed sidebar with icons only, where you can give each mailbox its own badge; mailboxes with the same name show it in the open sidebar too
 - Rename a mailbox by double-clicking it, or a group by clicking its title
 - Links and jumps to other websites open in your default browser
 - Mailboxes marked as rarely used wait in a folded section at the bottom of the sidebar

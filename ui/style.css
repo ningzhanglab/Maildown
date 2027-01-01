@@ -1,6 +1,6 @@
 /* 灰阶取自软件图标；除邮箱自己的图标外，界面里没有别的颜色。 */
-:root{color-scheme:light dark;--side:#ebecee;--pane:#fbfbfb;--ink:#2b2e33;--soft:#686e75;--line:rgb(43 46 51/.1);--pick:rgb(43 46 51/.08);--hover:rgb(43 46 51/.045);--field:#fff;--button:#4d5258;--on:#fff;--thumb:#fff;--bad:#a2453b}
-@media(prefers-color-scheme:dark){:root{--side:#26282b;--pane:#1e2022;--ink:#e4e5e7;--soft:#9ca2a9;--line:rgb(255 255 255/.09);--pick:rgb(255 255 255/.1);--hover:rgb(255 255 255/.05);--field:#27292c;--button:#d5d8db;--on:#24272a;--thumb:#4a4e54;--bad:#e59a91}}
+:root{color-scheme:light dark;--side:#ebecee;--pane:#fbfbfb;--ink:#2b2e33;--soft:#686e75;--line:rgb(43 46 51/.1);--pick:rgb(43 46 51/.08);--chosen:rgb(43 46 51/.125);--graze:rgb(43 46 51/.035);--hover:rgb(43 46 51/.045);--field:#fff;--button:#4d5258;--on:#fff;--thumb:#fff;--bad:#a2453b}
+@media(prefers-color-scheme:dark){:root{--side:#26282b;--pane:#1e2022;--ink:#e4e5e7;--soft:#9ca2a9;--line:rgb(255 255 255/.09);--pick:rgb(255 255 255/.1);--chosen:rgb(255 255 255/.15);--graze:rgb(255 255 255/.04);--hover:rgb(255 255 255/.05);--field:#27292c;--button:#d5d8db;--on:#24272a;--thumb:#4a4e54;--bad:#e59a91}}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{display:flex;font:13px/1.5 -apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;color:var(--ink);background:var(--pane);-webkit-font-smoothing:antialiased;-webkit-user-select:none;user-select:none;cursor:default;overflow:hidden}
@@ -20,12 +20,13 @@ nav h2:first-child{margin-top:0}
 nav h2 button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-radius:3px}
 nav h2 button:hover{color:var(--ink)}
 .box{display:flex;align-items:center;gap:10px;width:100%;height:32px;margin-bottom:1px;padding:0 9px;border-radius:7px;text-align:left}
-.box:hover{background:var(--hover)}
-.box[aria-current=true]{background:var(--pick)}
+.box:hover{background:var(--graze)}
+.box[aria-current=true]{background:var(--chosen)}
 .mark{position:relative;width:17px;height:17px;flex:none;display:grid;place-items:center}
 .mark img{width:17px;height:17px;object-fit:contain;display:block}
 .mark i{width:8px;height:8px;border-radius:50%;background:var(--c)}
 .loading .mark{opacity:.4}
+.tag{flex:none;min-width:16px;height:16px;padding:0 4px;border-radius:8px;display:grid;place-items:center;color:#fff;background:color-mix(in srgb,var(--c) 78%,#000);font:600 10px/1 -apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif}
 .name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rename{display:block;width:100%;height:32px;margin-bottom:1px;padding:0 9px;border:0;border-radius:7px;background:var(--field);box-shadow:inset 0 0 0 1px var(--soft);color:var(--ink);outline:0;-webkit-user-select:text;user-select:text}
 h2 .rename{width:calc(100% + 18px);height:24px;margin:-4px -9px}

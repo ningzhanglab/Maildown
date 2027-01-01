@@ -170,21 +170,26 @@ function initial(m) {
     const used = [...upper.filter((_, n) => !same[n].badge), ...taken]
     if (new Set(used).size === used.length) return upper[at]
   }
-  // 名称也分不开，就编号。
-  let number = at + 1
-  while (taken.includes(String(number))) number += same.length
-  return String(number)
+  // 名称也分不开，就按顺序用字母。不用数字，免得看成未读数。
+  const letters = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].filter((l) => !taken.includes(l))
+  return letters[at] ?? String(at + 1)
+}
+// 展开时名称就能分清，只有重名的才需要标记。
+function twin(m) {
+  const name = (x) => x.name.trim().toLowerCase()
+  return state.items.some((x) => x.id !== m.id && name(x) === name(m)) ? initial(m) : ''
 }
 function row(m) {
   const mark = el('span', { className: 'mark' }, el('i'))
   // 网站自己的图标；取不到时只显示色点。
   if (m.icon != null) mark.prepend(el('img', { src: `/icon/${m.id}?${m.icon}`, alt: '', draggable: false, onerror: (e) => e.target.replaceWith(el('i')) }))
-  // 展开时有名称，不需要再标记。
   const letter = state.collapsed ? initial(m) : ''
   if (m.icon != null && !letter) mark.lastChild.remove()
   if (letter) { mark.lastChild.textContent = letter; mark.classList.add('lettered') }
+  const tag = state.collapsed ? '' : twin(m)
   const title = state.collapsed ? m.name : `${m.name}\n${t('renameName')}`
-  const b = el('button', { className: m.loading ? 'box loading' : 'box', title, ariaLabel: m.name }, mark, el('span', { className: 'name', textContent: m.name }))
+  const b = el('button', { className: m.loading ? 'box loading' : 'box', title, ariaLabel: tag ? `${m.name} ${tag}` : m.name }, mark, el('span', { className: 'name', textContent: m.name }))
+  if (tag) b.append(el('span', { className: 'tag', textContent: tag }))
   b.style.setProperty('--c', m.color)
   b.dataset.id = m.id
   b.setAttribute('aria-current', String(m.id === state.selected))

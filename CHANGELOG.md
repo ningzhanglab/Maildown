@@ -15,6 +15,7 @@ Only a maintainer decides when to make a release; until then, entries stay under
 ## Unreleased
 
 ### Changed
+- Mailboxes with the same name show their badge in the open sidebar too, and the selected one stands out more (PRLINK).
 - New app icon ([#3](https://github.com/ningzhanglab/Maildown/pull/3)).
 - At most two mailboxes normally stay awake, and forgotten sign-in and failed pages are released too ([#3](https://github.com/ningzhanglab/Maildown/pull/3)).
 
