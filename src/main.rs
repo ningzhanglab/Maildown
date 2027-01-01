@@ -1365,6 +1365,8 @@ fn main() {
                 app.remember_size();
                 #[cfg(feature = "chromium")]
                 {
+                    // 先收起窗口，再慢慢收尾，免得看到转圈。
+                    app.window.set_visible(false);
                     for (_, page) in app.views.drain() { page.close() }
                     if let Some(engine) = engine.take() { engine.stop() }
                 }

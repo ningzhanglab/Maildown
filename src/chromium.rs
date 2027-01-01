@@ -223,17 +223,25 @@ impl Chromium {
 
     /// 等网页关完、登录状态存好，再退出。
     pub fn stop(self) {
-        let end = Instant::now() + Duration::from_secs(3);
+        let begun = Instant::now();
+        let end = begun + Duration::from_secs(2);
         while OPEN.load(Ordering::SeqCst) > 0 && Instant::now() < end { step() }
         for _ in 0..10 { step() }
+        #[cfg(debug_assertions)]
+        println!("PAGES CLOSED {} ms, {} left", begun.elapsed().as_millis(), OPEN.load(Ordering::SeqCst));
         shutdown();
+        #[cfg(debug_assertions)]
+        println!("STOPPED {} ms", begun.elapsed().as_millis());
     }
 }
 
 fn step() {
     // 让系统也处理自己的事，网页的视图才会真正释放。
-    unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, 0); }
-    if !WORKING.swap(true, Ordering::SeqCst) { do_message_loop_work(); WORKING.store(false, Ordering::SeqCst) }
+    // 每一步都要清一次自动释放池，否则视图一直不释放，网页就关不掉，退出时会干等。
+    objc2::rc::autoreleasepool(|_| {
+        unsafe { CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, 0); }
+        if !WORKING.swap(true, Ordering::SeqCst) { do_message_loop_work(); WORKING.store(false, Ordering::SeqCst) }
+    });
 }
 
 unsafe extern "C" {
