@@ -13,7 +13,7 @@ svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.25;strok
 /* 侧边栏 */
 aside{position:relative;width:200px;flex:none;background:var(--side);box-shadow:inset -1px 0 var(--line);display:flex;flex-direction:column;padding:56px 10px 10px}
 /* 与窗口左上角的三个按钮对齐 */
-.head{position:absolute;top:3px;right:8px;display:flex}
+.head{position:absolute;top:8px;right:8px;display:flex}
 nav{flex:0 1 auto;min-height:0;overflow-y:auto}
 nav h2{font-size:11px;font-weight:500;color:var(--soft);margin:20px 9px 5px}
 nav h2:first-child{margin-top:0}
