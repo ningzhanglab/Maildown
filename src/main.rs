@@ -54,6 +54,9 @@ struct Mailbox {
     group: String,
     color: String,
     mode: String,
+    /// 收起侧边栏时图标右下角的字；空表示自动。
+    #[serde(default)]
+    badge: String,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -200,6 +203,7 @@ fn clean(id: Uuid, v: &Value) -> Result<Mailbox, String> {
         group: if group.is_empty() { "个人".into() } else { group },
         color: if color_ok { color } else { "#5b7f9c".into() },
         mode: if v["mode"] == "browser" { "browser".into() } else { "inside".into() },
+        badge: text("badge", 16),
     })
 }
 
