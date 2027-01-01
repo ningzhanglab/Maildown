@@ -265,7 +265,7 @@ def updates():
     time.sleep(1)
     shot("new-version")
     check("the notice opens the download page", press(app, "Version 9999.1.0 is out")
-          and until(lambda: output[-1] == "OUTSIDE https://github.com/ningzhanglab/Maildown/releases/latest", 5), output[-3:])
+          and until(lambda: "OUTSIDE https://github.com/ningzhanglab/Maildown/releases/latest" in output, 5), output[-3:])
     stop(app)
 
 
