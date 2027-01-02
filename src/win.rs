@@ -54,6 +54,23 @@ const MUTEX: &str = "Local\\Maildown-2c1f8a";
 /// 邮件链接本来就交给系统的默认邮件软件。
 pub const NO_HANDLERS: &str = "if (window.Navigator?.prototype.registerProtocolHandler) Navigator.prototype.registerProtocolHandler = function () {}";
 
+/// 在这个位置往上弹出菜单，等你选完。muda 自己只会往下弹。
+pub fn pop_up(window: &Window, menu: &muda::Menu, at: tao::dpi::LogicalPosition<f64>) {
+    use muda::ContextMenu;
+    let at = at.to_physical::<i32>(window.scale_factor());
+    let hwnd = HWND(window.hwnd() as _);
+    let mut point = windows::Win32::Foundation::POINT { x: at.x, y: at.y };
+    // SAFETY: 窗口在软件退出前一直有效；菜单活到这个函数结束，接收选择的挂钩在那之前就取下。
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut point);
+        let _ = SetForegroundWindow(hwnd);
+        menu.attach_menu_subclass_for_hwnd(window.hwnd());
+        let chosen = TrackPopupMenu(HMENU(menu.hpopupmenu() as _), TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD, point.x, point.y, None, hwnd, None).0;
+        if chosen > 0 { SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(chosen as usize)), Some(LPARAM(0))); }
+        menu.detach_menu_subclass_from_hwnd(window.hwnd());
+    }
+}
+
 type LoginSeen = Rc<Cell<Option<Instant>>>;
 
 pub trait Common: Sized {

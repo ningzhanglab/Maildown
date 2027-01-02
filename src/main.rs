@@ -1414,14 +1414,12 @@ impl App {
         }
     }
 
-    /// Windows 没有屏幕顶部的菜单栏，菜单从侧边栏的按钮弹出。选中后经 `Msg::Menu` 送回。
+    /// Windows 没有屏幕顶部的菜单栏，菜单从侧边栏底部的按钮往上弹出。选中后经 `Msg::Menu` 送回。
     #[cfg(windows)]
     fn show_menu(&self, at: &Value) {
-        use {muda::ContextMenu, tao::platform::windows::WindowExtWindows};
-        let position = muda::dpi::LogicalPosition::new(at[0].as_f64().unwrap_or(0.0), at[1].as_f64().unwrap_or(0.0));
+        let at = tao::dpi::LogicalPosition::new(at[0].as_f64().unwrap_or(0.0), at[1].as_f64().unwrap_or(0.0));
         match build_menu(self.zh(), self.config.lang.as_deref(), !self.config.no_updates) {
-            // SAFETY: 窗口在软件退出前一直有效。
-            Ok(menu) => { unsafe { menu.show_context_menu_for_hwnd(self.window.hwnd(), Some(position.into())) }; }
+            Ok(menu) => win::pop_up(&self.window, &menu, at),
             Err(e) => eprintln!("菜单：{e}"),
         }
     }

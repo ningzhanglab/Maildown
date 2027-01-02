@@ -395,5 +395,5 @@ window.paint = ({ color, dark, maximized }) => {
   $('maximize').dataset.tip = maximized ? 'restore' : 'maximize'
   tip($('maximize'), $('maximize').dataset.tip)
 }
-$('menu').onclick = () => { const r = $('menu').getBoundingClientRect(); send('menu', [r.left, r.bottom + 4]) }
+$('menu').onclick = () => { const r = $('menu').getBoundingClientRect(); send('menu', [r.left, r.top - 4]) }
 send('ready')

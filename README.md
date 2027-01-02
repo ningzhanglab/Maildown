@@ -54,7 +54,7 @@ For **64-bit Windows 10 and Windows 11**. Mail pages are shown by the WebView2 t
 
 Differences from the Mac version:
 
-- The menu is behind the button at the top left of the sidebar.
+- The menu is behind the button at the bottom of the sidebar.
 - Shortcuts use `Ctrl` instead of `⌘`, such as `Ctrl+1` through `Ctrl+9` to switch mailboxes.
 - Closing the window quits the app. If you have an unfinished message or a download in progress, it asks first.
 - Mailboxes and sign-in data are stored in `%LOCALAPPDATA%\Maildown`.

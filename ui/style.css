@@ -134,8 +134,8 @@ form footer #remove.sure{color:var(--bad)}
 .windows nav,.windows main{scrollbar-width:thin;scrollbar-color:var(--chosen) transparent}
 @media(prefers-color-scheme:dark){.windows{--graze:rgb(255 255 255/.06);--hover:rgb(255 255 255/.08)}}
 .windows #collapse{margin-left:auto}
-.windows.narrow aside{padding-top:78px}
-.windows.narrow .head{top:8px;left:24px;right:auto;flex-direction:column}
+.windows.narrow aside{padding-top:48px}
+.windows.narrow .head{top:8px;left:24px;right:auto}
 .windows.narrow #collapse{margin-left:0}
 #top{position:fixed;z-index:1;top:0;left:var(--w,200px);right:0;height:32px;display:flex;justify-content:flex-end;background:var(--top,var(--pane));color:var(--ink)}
 .narrow #top{left:76px}
