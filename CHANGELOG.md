@@ -14,6 +14,11 @@ Only a maintainer decides when to make a release; until then, entries stay under
 
 ## Unreleased
 
+## [2.13.2] - 2027-01-02
+
+### Changed
+- The Chromium trial for Mac now stays in the Dock after you close its window, instead of quitting. Once you have used other apps for 3 minutes, or sooner when memory is short, it stops Chromium and keeps only about 10 MB in memory. Opening it again within 12 hours returns to the same page ([#13](https://github.com/ningzhanglab/Maildown/pull/13)).
+
 ## [2.13.1] - 2027-01-02
 
 ### Changed
