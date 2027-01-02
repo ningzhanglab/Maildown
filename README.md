@@ -45,9 +45,9 @@ This adds an exception for Maildown only. Leave your Mac’s security protection
 
 ## Windows version (trial)
 
-For **64-bit Windows 10 and Windows 11**. Mail pages are shown by the WebView2 that comes with Windows, so the download is small and the engine is updated with Windows. During the trial it isn’t on the Releases page, only among this project’s test results.
+For **64-bit Windows 10 and Windows 11**. Mail pages are shown by the WebView2 that comes with Windows, so the download is small and the engine is updated with Windows. It will be on the [Releases](https://github.com/ningzhanglab/Maildown/releases) page from the first version after 2.12.0.
 
-1. Download `Maildown-Windows.zip`, right-click it and choose **Extract All**.
+1. Download `Maildown-Windows-<version>.zip`, right-click it and choose **Extract All**.
 2. Put the extracted **Maildown** folder where you like and double-click **Maildown.exe** inside.
 
 **What if you see “Windows protected your PC”?** Maildown isn’t code-signed yet, so SmartScreen warns you. If you’re sure the file came from this project, choose **More info → Run anyway**. After that it opens directly. If Windows reports a virus, stop. On a PC managed by a school or company the option may be missing; ask your administrator.

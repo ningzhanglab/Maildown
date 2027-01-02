@@ -44,7 +44,7 @@ Only a maintainer decides when to release.
 1. In a pull request, set the version in `Cargo.toml`, `Cargo.lock` and `mac/Info.plist`, and rename `## Unreleased` in `CHANGELOG.md` to `## [version] - YYYY-MM-DD` with a new, empty `## Unreleased` above it. `python3 scripts/release-notes.py` tells you if something is missing.
 2. Merge it, then open **Actions → Release → Run workflow** on `main`, or push a tag such as `v2.10.0`.
 
-GitHub then runs all tests, builds the app and its Chromium trial version on a Mac and publishes both. Nothing is published if a test fails or the version already exists.
+GitHub then runs all tests, builds the app and its Chromium trial version on a Mac, builds the Windows version, and publishes all three. Nothing is published if a test fails or the version already exists.
 
 ## Project-specific checks
 
@@ -75,6 +75,8 @@ cargo build --locked
 python -m pip install pillow
 python tests/windows.py
 ```
+
+The Windows test opens several windows at once and presses keys, so leave the PC alone for a minute or two. Add a group's name, such as `links`, to run only that one.
 
 GitHub runs all three for every pull request. They use a fake mailbox, so they do not cover real Outlook or Gmail sign-in, nor menus, window controls and downloads. Check those by hand on a Mac and say so in the pull request.
 
