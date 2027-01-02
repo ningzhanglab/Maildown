@@ -70,8 +70,8 @@ const SOON: Duration = Duration::from_secs(60);
 /// 刚切走的那一个稍等一下，点错了马上切回来时不必重新载入。
 /// Chromium 每个网页占得少些，可以多等一会儿。Windows 自带的 WebView2 也是 Chromium。
 const RECENT: Duration = Duration::from_secs(if cfg!(any(feature = "chromium", windows)) { 60 } else { 10 });
-/// 正在看的邮箱，窗口却一直被完全挡住、最小化或锁屏。
-const AWAY: Duration = Duration::from_secs(10 * 60);
+/// 正在看的邮箱，窗口却一直被完全挡住、最小化或锁屏。Windows 上早一些，省下的内存更多。
+const AWAY: Duration = Duration::from_secs(if cfg!(windows) { 3 * 60 } else { 10 * 60 });
 /// 登录途中的页面。留得久一些：你可能正去别的邮箱找验证码。
 const SIGNING_IN: Duration = Duration::from_secs(15 * 60);
 /// 网页开得越久，占的内存往往越多。正在看的邮箱开了 `LONG` 以后，如果有 `UNUSED` 这么久没用这个软件，就重新打开一次。
