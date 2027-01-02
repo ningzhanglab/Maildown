@@ -91,10 +91,10 @@ def until(test, wait=15):
     return bool(test())
 
 
-def start(*items, **env):
+def start(*items, page=None, **env):
     if items:
         (DATA / "mailboxes.json").write_text(json.dumps(dict(items=items, selected=items[0]["id"], pendingDelete=[], lang="en")))
-    first = config()["items"][0]["url"].removeprefix(BASE)
+    first = page or config()["items"][0]["url"].removeprefix(BASE)
     seen = len(hits.get(first, []))
     app = subprocess.Popen([APP], env={**os.environ, "HOME": str(HOME), "CFFIXED_USER_HOME": str(HOME), **env},
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, text=True)
@@ -288,29 +288,40 @@ def sleeping():
     stop(app)
     left = until(lambda: pages() == before, 30)
 
+    if CHROMIUM:
+        return leaving(a, draft)
     app = start(a, MAILDOWN_MINUTE="3")
     running = describe()
     visits = len(hits["/a"])
     do(app, "hide", wait=0)
-    if CHROMIUM:
-        # Chromium itself cannot be released, so the app quits.
-        check("with the window closed, the app quits", quits(app, 30) and app.poll() == 0, (app.poll(), output[-4:]))
-        check("no web process is left", until(lambda: pages() == 0, 20), describe())
-        stop(app)
-        seen = len(hits["/a"])
-        app = start(a, MAILDOWN_MINUTE="3")
-        check("it opens signed in the next time", len(hits["/a"]) == seen + 1 and hits["/a"][-1] == "who=a", hits["/a"][-2:])
-        do(app, "select", a["id"], 1)
-        stop(app)
-        app = start(draft, MAILDOWN_MINUTE="3")
-        do(app, "hide", wait=0)
-        check("but not while a draft is open", not quits(app, 15), output[-4:])
-        stop(app)
-        return
     check("with the window closed, everything is released", until(lambda: "UI CLOSED" in output, 30) and until(lambda: pages() == before, 60), dict(before=before, left=left, running=running, now=describe(), closed="UI CLOSED" in output))
     do(app, "reveal", wait=4)
     check("everything is back when the window opens", len(hits["/a"]) == visits + 1 and ask(app, "ui", "document.querySelectorAll('#list .box').length") == 1)
     shot("reopened")
+    stop(app)
+
+
+def leaving(a, draft):
+    """Chromium itself cannot be released, so some time after its window closes the app quits. Here that takes ten seconds."""
+    app = start(a, MAILDOWN_MINUTE="1")
+    do(app, "page", "location.href = '/search'", 2)
+    do(app, "hide", wait=0)
+    subprocess.run(["open", "-a", "Finder"], check=False)
+    check("with the window closed, the page is released first", until(lambda: slept(a) >= 1 and pages() == 0, 9), (output[-4:], describe()))
+    check("the app itself stays a while", app.poll() is None, app.poll())
+    check("then it quits", quits(app, 30) and app.poll() == 0, (app.poll(), output[-4:]))
+    stop(app)
+    seen, begun = len(hits["/search"]), time.time()
+    app = start(page="/search", MAILDOWN_MINUTE="1")
+    took = time.time() - begun - 2  # start() waits two seconds itself.
+    check("it opens signed in at the same page", len(hits["/search"]) == seen + 1 and hits["/search"][-1] == "who=a", hits["/search"][-2:])
+    check("the place is used only once", "last" not in config(), config())
+    print(f"::notice title=Opening again::{took:.1f} s until the page is asked for", flush=True)
+    stop(app)
+    app = start(draft, MAILDOWN_MINUTE="1")
+    do(app, "hide", wait=0)
+    subprocess.run(["open", "-a", "Finder"], check=False)
+    check("it does not quit while a draft is open", not quits(app, 15), output[-4:])
     stop(app)
 
 

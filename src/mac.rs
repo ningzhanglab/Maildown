@@ -88,6 +88,24 @@ unsafe extern "C" {
     fn sysctlbyname(name: *const c_char, old: *mut c_void, old_len: *mut usize, new: *mut c_void, new_len: usize) -> c_int;
 }
 
+/// 现在用的是不是这个软件。关掉窗口后，切到别的软件之前仍然算。
+#[cfg(feature = "chromium")]
+pub fn in_front() -> bool {
+    unsafe {
+        let app: Retained<AnyObject> = msg_send![objc2::class!(NSApplication), sharedApplication];
+        msg_send![&*app, isActive]
+    }
+}
+
+/// 让系统记住窗口的位置，退出后再打开还在原处。
+#[cfg(feature = "chromium")]
+pub fn keep_position(window: &Window) {
+    unsafe {
+        let name: Retained<AnyObject> = msg_send![objc2::class!(NSString), stringWithUTF8String: c"main".as_ptr()];
+        let _: bool = msg_send![window.ns_window().cast::<AnyObject>(), setFrameAutosaveName: &*name];
+    }
+}
+
 /// 系统自己判断的内存压力：1 正常，2 偏紧，4 严重。
 pub fn memory_pressed() -> bool {
     let (mut level, mut size) = (0 as c_int, size_of::<c_int>());

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build mac/icon.icns, mac/icon-small.png and windows/icon.ico from mac/icon.png (1024 x 1024). Needs Pillow.
 
-mac/icon-32.png is a simpler drawing, used at 32 pixels and below on the Mac and 24 on Windows, where the full one blurs.
+mac/icon-32.png is the drawing for small sizes, used at 32 pixels and below on the Mac and 24 on Windows, where the full one blurs.
 """
 from pathlib import Path
 
@@ -21,6 +21,6 @@ def filled(image):
 
 
 sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-# The simpler drawing is only 26 pixels wide without its margin, so above 24 it would have to be enlarged.
+# The small drawing is only 26 pixels wide without its margin, so above 24 it would have to be enlarged.
 images = [filled(tiny if n <= 24 else icon).resize((n, n), Image.Resampling.LANCZOS) for n in sizes]
 images[-1].save(mac.parent / "windows/icon.ico", sizes=[(n, n) for n in sizes], append_images=images[:-1])

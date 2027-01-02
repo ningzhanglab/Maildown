@@ -14,6 +14,10 @@ Only a maintainer decides when to make a release; until then, entries stay under
 
 ## Unreleased
 
+### Changed
+- The Chromium trial for Mac stays in the Dock longer after you close its window: it quits once you have used other apps for 10 minutes, or sooner when memory is short. When you open it again within 12 hours, it returns to the same page and window position (#PR).
+- The app has a new icon (#PR).
+
 ## [2.13.0] - 2027-01-02
 
 ### Added

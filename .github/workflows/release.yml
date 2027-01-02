@@ -14,8 +14,13 @@ jobs:
     name: Ready to release
     if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: read
     outputs:
       version: ${{ steps.version.outputs.version }}
+      apps: ${{ steps.tested.outputs.apps }}
+      chromium: ${{ steps.tested.outputs.chromium }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -30,12 +35,30 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main || { echo "::error::Only commits on main can be released."; exit 1; }
           if gh release view "v$version" > /dev/null 2>&1; then echo "::error::Version $version is already released."; exit 1; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+      # A merged pull request has usually passed with exactly these files. Then there is no need to test them again.
+      - id: tested
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          passed=""
+          for commit in $(git rev-parse HEAD HEAD^@); do
+            [ "$(git rev-parse "$commit^{tree}")" = "$(git rev-parse "HEAD^{tree}")" ] || continue
+            passed+=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?filter=latest&per_page=100" --jq '.check_runs[] | select(.app.slug == "github-actions" and .conclusion == "success") | "[" + .name + "]"')
+          done
+          has() { for name in "$@"; do [[ "$passed" == *"[$name]"* ]] || { echo false; return; }; done; echo true; }
+          echo "apps=$(has Linux Mac Windows)" >> "$GITHUB_OUTPUT"
+          echo "chromium=$(has Chromium)" >> "$GITHUB_OUTPUT"
+          echo "::notice title=Already passed::${passed//$'\n'/ }"
   test:
     needs: check
     uses: ./.github/workflows/test.yml
+    with:
+      tested: ${{ needs.check.outputs.apps == 'true' }}
   chromium:
     needs: check
     uses: ./.github/workflows/chromium.yml
+    with:
+      tested: ${{ needs.check.outputs.chromium == 'true' }}
   publish:
     name: Publish
     needs: [check, test, chromium]
