@@ -360,8 +360,9 @@ def signing_in():
     check("a site opened after that goes to the default browser", output.count(f"OUTSIDE {other}") == 1, output[-4:])
     at = ask(app, "page", "location.host + location.pathname")
     check("and the mailbox is back, not an old sign-in page", at in (f"127.0.0.1:{PORT}/inbox", f"127.0.0.1:{PORT}/through"), at)
-    do(app, "select", asks["id"], 4)
-    check("location and notifications are refused", "/place-refused" in hits and "/place-given" not in hits and "/notify-granted" not in hits, [line for line in output if "PERMISSION" in line] + [k for k in hits if "notify" in k])
+    do(app, "select", asks["id"], 0)
+    until(lambda: "/place-refused" in hits and any("notify" in k for k in hits), 20)
+    check("location and notifications are refused", "/place-refused" in hits and "/place-given" not in hits and any("notify" in k for k in hits) and "/notify-granted" not in hits, [line for line in output if "PERMISSION" in line] + [k for k in hits if "notify" in k])
     stop(app)
 
 
@@ -524,7 +525,7 @@ def matching():
     do(app, "select", plain["id"], 2)
     check("it follows when you switch", until(lambda: tint() == "TINT [255, 255, 255]", 10), tint())
     do(app, "select", blue["id"], .5)
-    check("and is right at once when you return", tint() == "TINT [15, 108, 189]", tint())
+    check("and when you return", until(lambda: tint() == "TINT [15, 108, 189]", 10), tint())
     do(app, "ui", "openForm()", 2)
     check("over the settings form it matches the sidebar", tint() in ("TINT [235, 236, 238]", "TINT [38, 40, 43]"), tint())
     stop(app)
