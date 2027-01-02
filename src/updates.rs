@@ -1,5 +1,5 @@
 //! 检查有没有新版本。只问 GitHub 最新的版本号，不下载也不安装。
-use std::{process::Command, time::{SystemTime, UNIX_EPOCH}};
+use std::{time::{SystemTime, UNIX_EPOCH}};
 
 const RELEASES: &str = "https://api.github.com/repos/ningzhanglab/Maildown/releases/latest";
 /// 下载页。写死在这里，不采用对方返回的网址。
@@ -30,7 +30,7 @@ pub fn newer(version: &str) -> bool { parse(version) > parse(CURRENT) }
 /// 最新的版本号；还没有发布过时为空字符串，没查成时为 `None`。会等待网络，不要在主线程调用。
 pub fn latest(url: &str) -> Option<String> {
     let protocols = if cfg!(debug_assertions) { "=http,https" } else { "=https" };
-    let out = Command::new("/usr/bin/curl")
+    let out = crate::curl()
         .args(["-s", "--max-time", "15", "--max-filesize", "1000000", "--proto", protocols, "-w", "\n%{http_code}",
             "-H", "Accept: application/vnd.github+json", "-A", &format!("Maildown/{CURRENT}"), url])
         .output().ok()?;

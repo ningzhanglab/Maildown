@@ -59,3 +59,37 @@ jobs:
       - name: End-to-end test
         # Without the desktop services the runner announces but cannot start; waiting for them makes every launch slow.
         run: env -u DBUS_SESSION_BUS_ADDRESS -u XDG_RUNTIME_DIR NO_AT_BRIDGE=1 xvfb-run -a -s "-screen 0 1240x800x24" python3 tests/smoke.py
+  windows:
+    name: Windows
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Unit tests
+        run: cargo test --locked && node tests/ui.mjs
+      - name: End-to-end test
+        run: |
+          cargo build --locked
+          python -m pip install --quiet pillow
+          PYTHONUTF8=1 python tests/windows.py
+      - name: Build the app
+        run: |
+          cargo build --release --locked
+          mkdir -p dist/Maildown
+          cp target/release/maildown.exe dist/Maildown/Maildown.exe
+          cp LICENSE dist/Maildown/LICENSE.txt
+          cd dist && 7z a -tzip Maildown-Windows.zip Maildown && ls -l Maildown-Windows.zip Maildown
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Maildown-Windows
+          path: dist/Maildown-Windows.zip
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screenshots-windows
+          path: dist/screenshots
+          if-no-files-found: ignore

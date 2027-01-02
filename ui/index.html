@@ -15,9 +15,16 @@
   <section id="rare"><button id="rareToggle" class="quiet" aria-controls="rareList"><svg viewBox="0 0 16 16"><path d="M6.2 4.2 10 8l-3.8 3.8"/></svg><span data-t="rare"></span></button><nav id="rareList" aria-labelledby="rareToggle"></nav></section>
   <button id="update" class="quiet" hidden><svg viewBox="0 0 16 16"><path d="M8 3v7.2M5 7.4l3 3 3-3M3.5 13h9"/></svg><span></span></button>
   <button id="edit" class="quiet" data-tip="settings"><svg viewBox="0 0 16 16"><path d="M2.5 5h5M11.5 5h2M2.5 11h2M8.5 11h5"/><circle cx="9.5" cy="5" r="1.8"/><circle cx="6.5" cy="11" r="1.8"/></svg><span data-t="settings"></span></button>
+  <button id="menu" class="quiet" data-tip="menu" hidden><svg viewBox="0 0 16 16"><path d="M2.8 4.5h10.4M2.8 8h10.4M2.8 11.5h10.4"/></svg><span data-t="menu"></span></button>
   </div>
   <div id="edge" data-tip="resize"></div>
 </aside>
+<div id="top" hidden>
+  <button id="minimize" tabindex="-1" data-tip="minimize"><svg viewBox="0 0 10 10"><path d="M.5 5h9"/></svg></button>
+  <button id="maximize" tabindex="-1" data-tip="maximize"><svg viewBox="0 0 10 10"><rect x=".5" y=".5" width="9" height="9" rx="1"/></svg><svg viewBox="0 0 10 10"><rect x=".5" y="2.5" width="7" height="7" rx="1"/><path d="M2.8.5h5.2a1.5 1.5 0 0 1 1.5 1.5v5.2"/></svg></button>
+  <button id="close" tabindex="-1" data-tip="close"><svg viewBox="0 0 10 10"><path d="m.7.7 8.6 8.6M9.3.7.7 9.3"/></svg></button>
+</div>
+<div id="grip" hidden></div>
 <main>
   <p id="site" hidden><span id="siteLabel"></span> <strong id="siteHost"></strong> <button id="stuck" type="button"></button></p>
   <section id="panel"></section>

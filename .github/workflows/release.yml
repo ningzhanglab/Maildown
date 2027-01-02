@@ -44,18 +44,22 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
-      # The very apps the Mac jobs built and checked.
+      # The very apps the test jobs built and checked.
       - uses: actions/download-artifact@v8
         with:
           name: Maildown
       - uses: actions/download-artifact@v8
         with:
           name: Maildown-Chromium
+      - uses: actions/download-artifact@v8
+        with:
+          name: Maildown-Windows
       - env:
           VERSION: ${{ needs.check.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         run: |
           mv Maildown.zip "Maildown-$VERSION.zip"
           mv Maildown-Chromium.zip "Maildown-Chromium-$VERSION.zip"
+          mv Maildown-Windows.zip "Maildown-Windows-$VERSION.zip"
           python3 scripts/release-notes.py "$VERSION" > notes.md
-          gh release create "v$VERSION" "Maildown-$VERSION.zip" "Maildown-Chromium-$VERSION.zip" --title "Maildown $VERSION" --notes-file notes.md --target "$GITHUB_SHA"
+          gh release create "v$VERSION" "Maildown-$VERSION.zip" "Maildown-Chromium-$VERSION.zip" "Maildown-Windows-$VERSION.zip" --title "Maildown $VERSION" --notes-file notes.md --target "$GITHUB_SHA"
