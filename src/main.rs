@@ -67,6 +67,12 @@ const HANDOFF_GAP: Duration = Duration::from_secs(30);
 // 休眠规则。平时只有正在看的邮箱醒着，别的一切走就休眠。
 /// 窗口关闭后的全部邮箱；登录被拒绝和没打开的页面。
 const SOON: Duration = Duration::from_secs(60);
+/// 关掉窗口、改用别的软件多久后，整个退出。
+#[cfg(feature = "chromium")]
+const QUIT: Duration = Duration::from_secs(10 * 60);
+/// 自动退出后，多久内再打开可以回到原来的页面（秒）。隔了一夜就从收件箱开始。
+#[cfg(feature = "chromium")]
+const KEEP_PLACE: u64 = 12 * 60 * 60;
 /// 刚切走的那一个稍等一下，点错了马上切回来时不必重新载入。
 /// Chromium 每个网页占得少些，可以多等一会儿。Windows 自带的 WebView2 也是 Chromium。
 const RECENT: Duration = Duration::from_secs(if cfg!(any(feature = "chromium", windows)) { 60 } else { 10 });
@@ -126,6 +132,9 @@ struct Config {
     /// 上次查到结果的时间（1970 年以来的秒数），以及当时的最新版本。
     checked: u64,
     latest: String,
+    /// 自动退出时正在看的邮箱、页面和时间，下次打开时用。只有 Chromium 版用到。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last: Option<(Uuid, String, u64)>,
 }
 
 #[derive(Default)]
@@ -298,6 +307,9 @@ struct App {
     hidden: bool,
     /// 从什么时候起看不见窗口。
     away: Option<Instant>,
+    /// 关掉窗口后，从何时起在用别的软件。
+    #[cfg(feature = "chromium")]
+    elsewhere: Option<Instant>,
     /// 从什么时候起没在用这个软件（焦点在别的软件上）。
     unused: Option<Instant>,
     /// 正在看的邮箱已休眠，要尽快发现窗口重新可见。
@@ -853,7 +865,10 @@ impl App {
         #[cfg(windows)]
         self.economize();
         #[cfg(feature = "chromium")]
-        self.trim();
+        {
+            self.trim();
+            if !self.hidden || mac::in_front() { self.elsewhere = None } else { self.elsewhere.get_or_insert_with(Instant::now); }
+        }
         if !self.config.pending_delete.is_empty() { self.purge() }
         if !self.hidden { self.check_updates(false) }
         // 窗口关着、邮箱都休眠了，界面也不必留着。界面要在网页下层，所以还有网页时不能重建。
@@ -946,10 +961,20 @@ impl App {
     }
 
     /// 窗口关了一阵，邮箱也都休眠了。Chromium 本身还占着不少内存，又不能单独关掉，所以整个退出。
+    /// 退得太快会像闪退，所以等你用了一阵别的软件再退；内存紧张时不等。
     /// 有草稿、下载或弹窗的邮箱不会休眠，也就不会退出；设置页开着时也不退，免得填到一半的内容没了。
     #[cfg(feature = "chromium")]
     fn finished(&self) -> bool {
-        self.hidden && !self.covered && self.views.is_empty() && self.away.is_some_and(|t| t.elapsed() >= Self::scaled(SOON))
+        let past = |since: Option<Instant>, limit| since.is_some_and(|t| t.elapsed() >= Self::scaled(limit));
+        self.hidden && !self.covered && self.views.is_empty() && (past(self.elsewhere, QUIT) || (past(self.away, SOON) && Self::pressed()))
+    }
+
+    /// 自动退出前，记下正在看的页面。
+    #[cfg(feature = "chromium")]
+    fn keep_place(&mut self) {
+        let page = self.config.selected.and_then(|id| Some((id, self.status.get(&id)?.resume.clone()?, updates::now())));
+        self.config.last = page;
+        self.save();
     }
 
     /// 窗口关闭后留在后台，正在看的邮箱也可以休眠。
@@ -1727,12 +1752,16 @@ fn main() {
     }
 
     #[cfg(feature = "chromium")]
+    mac::keep_position(&window);
+    #[cfg(feature = "chromium")]
     let mut engine = Some(chromium::Chromium::start(&dir).expect("无法启动 Chromium"));
     let agent = user_agent();
     let popups = Popups::new((*event_loop).clone(), proxy.clone(), agent.clone());
     let mut app = App {
         window, proxy: proxy.clone(), ui: None, views: HashMap::new(), status: HashMap::new(), config, storage, opened: HashSet::new(), browser_open: false, next_check: 0, dir, agent, covered: false, notice: false,
         system_zh: system_is_chinese(), popups, hidden: false, away: None, unused: None, watch: Arc::default(),
+        #[cfg(feature = "chromium")]
+        elsewhere: None,
         #[cfg(debug_assertions)]
         occluded: false,
         #[cfg(windows)]
@@ -1757,6 +1786,12 @@ fn main() {
         #[cfg(target_os = "linux")]
         fixed,
     };
+    // 上次是自动退出的，就回到原来的页面。只用一次，页面有问题时下次不会再卡住。
+    #[cfg(feature = "chromium")]
+    if let Some((id, url, at)) = app.config.last.take() {
+        if app.config.selected == Some(id) && updates::now().saturating_sub(at) < KEEP_PLACE { app.status.entry(id).or_default().resume = Some(url) }
+        app.save();
+    }
     for m in &app.config.items { if app.icon_file(m.id).exists() { app.icons.insert(m.id, 0); } }
     #[cfg(target_os = "macos")]
     app.install_menu();
@@ -1795,7 +1830,7 @@ fn main() {
             Event::UserEvent(msg) => {
                 app.handle(msg);
                 #[cfg(feature = "chromium")]
-                if app.finished() { *flow = ControlFlow::Exit }
+                if app.finished() { app.keep_place(); *flow = ControlFlow::Exit }
                 #[cfg(windows)]
                 if app.leaving { *flow = ControlFlow::Exit }
             }

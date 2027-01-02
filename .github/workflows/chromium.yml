@@ -6,6 +6,10 @@ on:
     paths: [src/**, tests/mac.py, mac/Info.plist, Cargo.lock, scripts/build-chromium.sh, .github/workflows/chromium.yml]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      tested:
+        description: These very files already passed, so only build the app.
+        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -28,10 +32,12 @@ jobs:
           key: cef-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: cef-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
       - name: Test build
+        if: ${{ !inputs.tested }}
         run: |
           set -o pipefail
           scripts/build-chromium.sh debug 2>&1 | tee log.txt || { echo "::error title=Build::$(grep -v 'Compiling\|Downloaded' log.txt | tail -25 | tr '\n' ' ' | cut -c1-3000)"; exit 1; }
       - name: End-to-end test
+        if: ${{ !inputs.tested }}
         env:
           MAILDOWN_ENGINE: chromium
         run: |
