@@ -151,8 +151,8 @@ struct Status {
     crashed: Option<Instant>,
     /// 网页被系统关掉了，下次显示时重新载入。
     stale: bool,
-    /// 离开后已经让它交出过内存。只有 Chromium 版用到。
-    #[cfg_attr(not(feature = "chromium"), allow(dead_code))]
+    /// 离开后已经让它交出过内存。Windows 版表示正处在低内存模式。Mac 的普通版不用。
+    #[cfg_attr(not(any(feature = "chromium", windows)), allow(dead_code))]
     trimmed: bool,
     /// 从什么时候起没再显示。
     left: Option<Instant>,
@@ -279,6 +279,9 @@ struct App {
     /// 标题栏现在的样子。
     #[cfg(windows)]
     painted: Cell<Option<Bar>>,
+    /// 界面正处在低内存模式。
+    #[cfg(windows)]
+    ui_low: bool,
     /// 可以退出了。
     #[cfg(windows)]
     leaving: bool,
@@ -620,6 +623,8 @@ impl App {
             if let Err(e) = win::shortcuts(&ui, &self.proxy).and_then(|_| win::watch_processes(&ui, None, &self.proxy)) { eprintln!("界面：{e}") }
         }
         self.ui = Some(ui);
+        #[cfg(windows)]
+        { self.ui_low = false }
         self.notice = false;
         Ok(())
     }
@@ -729,7 +734,8 @@ impl App {
         }
         self.views.insert(id, view);
         self.opened.insert(id);
-        self.status.entry(id).or_default().opened = Some(Instant::now());
+        let s = self.status.entry(id).or_default();
+        (s.opened, s.trimmed) = (Some(Instant::now()), false);
         self.start_loading(id);
         Ok(())
     }
@@ -844,6 +850,8 @@ impl App {
         }
         self.doze();
         self.freshen();
+        #[cfg(windows)]
+        self.economize();
         #[cfg(feature = "chromium")]
         self.trim();
         if !self.config.pending_delete.is_empty() { self.purge() }
@@ -864,6 +872,8 @@ impl App {
     fn look(&mut self) {
         if !self.visible() { self.away.get_or_insert_with(Instant::now); return }
         self.away = None;
+        #[cfg(windows)]
+        self.economize();
         if !self.covered && self.watch.swap(false, Ordering::Relaxed) {
             let error = self.show(self.config.selected).err();
             self.push(error, None);
@@ -913,6 +923,26 @@ impl App {
             let Some(s) = self.status.get_mut(id) else { continue };
             if !s.trimmed && !s.loading && waited(s) { view.trim(); s.trimmed = true }
         }
+    }
+
+    /// 看不见的网页进入低内存模式：照常运行，只交出缓存和垃圾。包括有草稿、不能休眠的。重新看到时马上恢复。
+    /// 窗口露着时不用：量过，浏览器自己也会降到差不多，硬要它交出来，回来时反而会卡一下。
+    #[cfg(windows)]
+    fn economize(&mut self) {
+        use wry::{MemoryUsageLevel, WebViewExtWindows};
+        let past = |since: Option<Instant>, limit| since.is_some_and(|t| t.elapsed() >= Self::scaled(limit));
+        let idle = past(self.away, EVERY);
+        let level = |low| if low { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal };
+        for (id, view) in &self.views {
+            let Some(s) = self.status.get_mut(id) else { continue };
+            let low = if self.config.selected == Some(*id) { idle } else { past(s.left, EVERY) };
+            // 载入途中不去打扰。
+            if low == s.trimmed || low && s.loading { continue }
+            if view.set_memory_usage_level(level(low)).is_ok() { s.trimmed = low }
+            #[cfg(debug_assertions)]
+            println!("{} {id}", if low { "LOW" } else { "NORMAL" });
+        }
+        if idle != self.ui_low && let Some(ui) = &self.ui && ui.set_memory_usage_level(level(idle)).is_ok() { self.ui_low = idle }
     }
 
     /// 窗口关了一阵，邮箱也都休眠了。Chromium 本身还占着不少内存，又不能单独关掉，所以整个退出。
@@ -975,7 +1005,7 @@ impl App {
     fn show(&mut self, id: Option<Uuid>) -> Result<(), String> {
         let item = id.and_then(|id| self.item(id)).cloned();
         let next = item.as_ref().map(|m| m.id);
-        if let Some(s) = self.config.selected.filter(|old| Some(*old) != next).and_then(|old| self.status.get_mut(&old)) { s.left = Some(Instant::now()); s.asked.set(None); s.trimmed = false }
+        if let Some(s) = self.config.selected.filter(|old| Some(*old) != next).and_then(|old| self.status.get_mut(&old)) { s.left = Some(Instant::now()); s.asked.set(None); if cfg!(not(windows)) { s.trimmed = false } }
         self.config.selected = next;
         self.covered = false;
         self.save();
@@ -984,6 +1014,8 @@ impl App {
             if self.status.get(&item.id).is_some_and(|s| s.stale) { self.revive(item.id) }
             self.layout();
         } else { self.layout() }
+        #[cfg(windows)]
+        self.economize();
         self.doze();
         Ok(())
     }
@@ -1711,6 +1743,8 @@ fn main() {
         asking: (0, 0),
         #[cfg(windows)]
         painted: Cell::new(None),
+        #[cfg(windows)]
+        ui_low: false,
         #[cfg(windows)]
         leaving: false,
         #[cfg(all(windows, debug_assertions))]

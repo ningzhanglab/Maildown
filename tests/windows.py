@@ -419,6 +419,10 @@ def sleeping():
     do(app, "select", a["id"], 3)
     check("it wakes up signed in", len(hits["/a"]) == visits + 1 and hits["/a"][-1] == "who=a", hits["/a"][-2:])
     check("words in a search box do not keep one awake", until(lambda: slept(search) == 1, 25), output[-4:])
+    check("one kept awake by a draft uses less memory meanwhile", f"LOW {draft['id']}" in output, output[-4:])
+    do(app, "select", draft["id"])
+    check("and is back to normal, with the draft, when you return", output[::-1].index(f"NORMAL {draft['id']}") < output[::-1].index(f"LOW {draft['id']}")
+          and ask(app, "page", "document.querySelector('textarea').value") == "An unfinished message", output[-4:])
     stop(app)
 
 
@@ -428,6 +432,7 @@ def away():
     visits = len(hits["/a"])
     do(app, "occlude", True, 0)
     check("the current one sleeps when out of sight for long", until(lambda: slept(a) == 1, 25), output[-4:])
+    check("and uses less memory even before that", f"LOW {a['id']}" in output and output.index(f"LOW {a['id']}") < output.index(f"SLEEP {a['id']}"), output[-4:])
     do(app, "occlude", False, 0)
     check("it is back when the window shows", until(lambda: len(hits["/a"]) == visits + 1, 10), (visits, len(hits["/a"])))
     stop(app)
