@@ -377,8 +377,10 @@ def signing_in():
     shot(app, "school")
     do(app, "page", "(window.open('/second-step', '', 'width=500,height=400'), 1)", 3)
     check("so does a window it opens", "POPUP localhost — Inbox" in output and "/second-step" in hits, output[-4:])
-    do(app, "select", through["id"], 4)
-    check("sign-in leads to the mailbox", ask(app, "page", "location.host + location.pathname") == f"127.0.0.1:{PORT}/inbox")
+    do(app, "select", through["id"], 1)
+    # A slow machine can take longer than the page itself waits.
+    check("sign-in leads to the mailbox", until(lambda: ask(app, "page", "location.host + location.pathname") == f"127.0.0.1:{PORT}/inbox", 30))
+    time.sleep(1)
     other = f"http://127.0.0.2:{PORT}/other"
     do(app, "page", f"location.href = '{other}'", 4)
     check("a site opened after that goes to the default browser", output.count(f"OUTSIDE {other}") == 1, output[-4:])
