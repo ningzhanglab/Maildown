@@ -8,8 +8,9 @@
       if (Number.isNaN(b ?? NaN)) return ''
       if (a > .98) return [r, g, b].map(Math.round).join()
     }
-    // 什么底色都没写，就是浏览器的白底；深色网页的底色说不准。
-    return matchMedia('(prefers-color-scheme:dark)').matches ? '' : '255,255,255'
+    // 什么底色都没写，就是浏览器的白底，系统是深色时也一样。网页说自己支持深色时，底色说不准。
+    const scheme = getComputedStyle(document.documentElement).colorScheme + (document.querySelector('meta[name=color-scheme]')?.content ?? '')
+    return scheme.includes('dark') ? '' : '255,255,255'
   }
   const [left, middle, right] = [.25, .5, .75].map((part) => at(innerWidth * part))
   return left === right ? left : middle

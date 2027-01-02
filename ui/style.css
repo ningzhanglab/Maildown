@@ -122,7 +122,17 @@ form footer #remove.sure{color:var(--bad)}
 .windows{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}
 .windows .tag,.windows .lettered i{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}
 .windows aside{padding-top:48px}
-.windows .head{left:8px}
+.windows .head{left:13px;right:10px}
+.windows.narrow .head{right:auto}
+/* 细线和悬停在 Windows 上显得更淡，所以略深一点；设置页的按钮与输入框同高 */
+.windows{--graze:rgb(43 46 51/.06);--hover:rgb(43 46 51/.07)}
+.windows .line>input,.windows .hinted input{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 20%,transparent)}
+.windows .line>input:hover,.windows .hinted input:hover{box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ink) 34%,transparent)}
+.windows .line>input:focus,.windows .hinted input:focus{box-shadow:inset 0 0 0 1.5px var(--soft)}
+.windows .primary,.windows form footer button{height:30px}
+.windows .segments label:hover :not(:checked)+span{color:var(--ink)}
+.windows nav,.windows main{scrollbar-width:thin;scrollbar-color:var(--chosen) transparent}
+@media(prefers-color-scheme:dark){.windows{--graze:rgb(255 255 255/.06);--hover:rgb(255 255 255/.08)}}
 .windows #collapse{margin-left:auto}
 .windows.narrow aside{padding-top:78px}
 .windows.narrow .head{top:8px;left:24px;right:auto;flex-direction:column}

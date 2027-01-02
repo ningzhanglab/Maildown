@@ -570,6 +570,15 @@ def matching():
     stop(app)
 
 
+def darkness():
+    plain = mailbox("/a")
+    app = start(plain, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--force-dark-mode")
+    colour = lambda: ask(app, "ui", "getComputedStyle(document.querySelector('#top')).backgroundColor")
+    check("the interface is dark", ask(app, "ui", "matchMedia('(prefers-color-scheme:dark)').matches"))
+    check("the title bar is white over a white page all the same", until(lambda: colour() == "rgb(255, 255, 255)", 10), colour())
+    stop(app)
+
+
 def framing():
     a = mailbox("/a")
     app = start(a)
@@ -607,7 +616,7 @@ def updates():
 
 
 # These can run side by side: each has its own folder, server and app.
-APART = ("sign_ins", "links failing", "signing_in updates", "sleeping", "refreshing away", "leaving recovering", "covering matching", "framing")
+APART = ("sign_ins", "links failing", "signing_in updates", "sleeping", "refreshing away", "leaving recovering", "covering matching", "framing", "darkness")
 # This one presses keys, so no other window may take the keyboard meanwhile.
 ALONE = "habits"
 
