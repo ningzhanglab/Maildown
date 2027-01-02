@@ -349,7 +349,8 @@ def leaving(a, draft):
 
 def helpers():
     """Chromium's processes."""
-    return subprocess.run(["pgrep", "-f", "Maildown Helper"], capture_output=True, text=True).stdout.split()
+    rows = subprocess.run(["ps", "-axww", "-o", "pid=,ppid=,stat=,args="], capture_output=True, text=True).stdout.splitlines()
+    return [" ".join(row.split())[:200] for row in rows if "Maildown Helper" in row]
 
 
 def footprint(pid):

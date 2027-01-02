@@ -1917,6 +1917,7 @@ fn main() {
                     // 原地换成新的自己，进程编号不变，程序坞图标就能留着。没成功就照常退出。
                     if app.resting && let Ok(exe) = std::env::current_exe() {
                         use std::os::unix::process::CommandExt;
+                        mac::end_helpers();
                         eprintln!("待机：{}", std::process::Command::new(exe).env(STANDBY_FLAG, "1").exec());
                     }
                 }
