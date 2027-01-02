@@ -838,8 +838,9 @@ impl App {
         // 登录过期时，邮箱会自己反复跳去学校的登录页。这种要留下，也免得开出一堆标签页。
         let bounced = s.handed_off.as_ref().is_some_and(|(t, to)| *to == site && t.elapsed() < HANDOFF_GAP)
             && s.returned.is_none_or(|t| t.elapsed() < BOUNCE);
+        // Chromium 能在跳转之前就拦下，见 chromium.rs，这里不用管。
         // 从邮箱里跳去别的网站才转交。登录途中经过的学校登录页必须留下，否则登录无法完成。
-        if now == Place::Elsewhere && s.place == Some(Place::Mail) && !signing_in && !bounced && !looks_like_sign_in(url) {
+        if !cfg!(feature = "chromium") && now == Place::Elsewhere && s.place == Some(Place::Mail) && !signing_in && !bounced && !looks_like_sign_in(url) {
             (s.handed_off, s.returned) = (Some((Instant::now(), site)), None);
             open_outside(url);
             if let Some(view) = self.views.get(&id) {
@@ -984,6 +985,9 @@ impl App {
                 if name == "ui" { if let Some(ui) = &self.ui { let _ = ui.evaluate_script_with_callback(script, print); } }
                 else if let Some(page) = self.config.selected.and_then(|id| self.views.get(&id)) { let _ = page.evaluate_script_with_callback(script, print); }
             }
+            // 像亲手点击那样，在正在看的网页里运行一段脚本。
+            #[cfg(all(debug_assertions, feature = "chromium"))]
+            "click" => if let Some(page) = self.config.selected.and_then(|id| self.views.get(&id)) { page.act_as_user(arg.as_str().unwrap_or("")) },
             #[cfg(debug_assertions)]
             "windows" => {
                 let popups = self.popups.count();

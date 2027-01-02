@@ -25,7 +25,7 @@ use tao::{event_loop::EventLoopProxy, platform::macos::WindowExtMacOS, window::W
 use uuid::Uuid;
 
 use crate::{
-    LOGIN_GRACE, Msg, TOUCHED, free_path, open_outside,
+    HANDOFF_GAP, LOGIN_GRACE, Msg, TOUCHED, free_path, open_outside,
     sites::{Place, host, looks_like_sign_in, place, popup_stays},
 };
 
@@ -312,6 +312,8 @@ struct Inner {
     failed: Cell<bool>,
     /// 下一个弹窗是登录页打开的。
     from_sign_in: Cell<bool>,
+    /// 最近一次转交给浏览器的时间和网站。
+    handed_off: RefCell<Option<(Instant, String)>>,
     popups: RefCell<HashMap<i32, Popup>>,
     downloads: RefCell<HashMap<u32, String>>,
     answers: RefCell<HashMap<String, Answer>>,
@@ -513,7 +515,7 @@ wrap_request_handler! {
     struct Requests { page: Shared }
 
     impl RequestHandler {
-        fn on_before_browse(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _user_gesture: i32, is_redirect: i32) -> i32 {
+        fn on_before_browse(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, user_gesture: i32, is_redirect: i32) -> i32 {
             let (Some(browser), Some(frame), Some(request)) = (browser, frame, request) else { return 0 };
             let url = owned(&request.url());
             let inside = ["http:", "https:", "about:", "blob:", "data:"].iter().any(|p| url.starts_with(p));
@@ -538,6 +540,19 @@ wrap_request_handler! {
                     return 1;
                 }
                 return 0;
+            }
+            // 你点了去别的网站的链接：交给默认浏览器，邮箱留在原处。网页自己跳走的，多半是去登录，要放行。
+            // 半分钟内又点了同一个网站，说明它是登录要用的，也放行。
+            let leaves = user_gesture != 0 && place(&url, &self.page.0.home) == Place::Elsewhere && !looks_like_sign_in(&url)
+                && !self.page.signing_in() && browser.main_frame().is_some_and(|f| place(&owned(&f.url()), &self.page.0.home) == Place::Mail);
+            if leaves {
+                let site = host(&url);
+                let again = self.page.0.handed_off.borrow().as_ref().is_some_and(|(t, to)| *to == site && t.elapsed() < HANDOFF_GAP);
+                if !again {
+                    *self.page.0.handed_off.borrow_mut() = Some((Instant::now(), site));
+                    open_outside(&url);
+                    return 1;
+                }
             }
             self.page.0.failed.set(false);
             0
@@ -605,7 +620,7 @@ impl Page {
     pub fn open(window: &AppWindow, dir: &Path, id: Uuid, home: String, url: String, login_seen: LoginSeen, proxy: EventLoopProxy<Msg>, bounds: wry::Rect) -> Self {
         let shared = Shared(Rc::new(Inner {
             id, home, login_seen, proxy, parent: window.ns_view().cast(),
-            browser: RefCell::default(), frame: Cell::new(frame(bounds)), visible: Cell::new(true), closing: Cell::new(false), failed: Cell::new(false), from_sign_in: Cell::new(false),
+            browser: RefCell::default(), frame: Cell::new(frame(bounds)), visible: Cell::new(true), closing: Cell::new(false), failed: Cell::new(false), from_sign_in: Cell::new(false), handed_off: RefCell::default(),
             popups: RefCell::default(), downloads: RefCell::default(), answers: RefCell::default(),
         }));
         let (page, cache) = (shared.clone(), profile(dir, id));
@@ -652,6 +667,15 @@ impl Page {
         let script = format!("{{ let answer = null; try {{ answer = ({script}\n) }} catch {{}} console.log('{key} ' + JSON.stringify(answer ?? null)) }}");
         self.0.0.answers.borrow_mut().insert(key, Box::new(reply));
         self.evaluate_script(&script)
+    }
+
+    /// 仅测试：像你亲手点击那样运行脚本。
+    #[cfg(debug_assertions)]
+    pub fn act_as_user(&self, script: &str) {
+        let (Some(host), Some(mut params)) = (self.with(|b| b.host()), dictionary_value_create()) else { return };
+        params.set_string(Some(&"expression".into()), Some(&script.into()));
+        params.set_bool(Some(&"userGesture".into()), 1);
+        host.execute_dev_tools_method(0, Some(&"Runtime.evaluate".into()), Some(&mut params));
     }
 
     /// 让网页清掉已经没用的数据。
