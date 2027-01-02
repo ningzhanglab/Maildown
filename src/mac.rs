@@ -97,6 +97,34 @@ pub fn in_front() -> bool {
     }
 }
 
+/// 结束 Chromium 留下的辅助进程。平常它们随软件退出；原地重新启动时进程编号不变，它们会以为软件还在。
+#[cfg(feature = "chromium")]
+pub fn end_helpers() {
+    unsafe extern "C" {
+        fn getpid() -> c_int;
+        fn proc_listchildpids(parent: c_int, buffer: *mut c_void, size: c_int) -> c_int;
+        fn proc_pidpath(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
+        fn kill(pid: c_int, signal: c_int) -> c_int;
+        fn waitpid(pid: c_int, status: *mut c_int, options: c_int) -> c_int;
+    }
+    const KILL: c_int = 9;
+    const NO_WAIT: c_int = 1;
+    let Some(ours) = std::env::current_exe().ok().and_then(|exe| Some(exe.parent()?.parent()?.join("Frameworks"))) else { return };
+    let mut children = [0 as c_int; 256];
+    let mut status = 0;
+    unsafe {
+        let count = proc_listchildpids(getpid(), children.as_mut_ptr().cast(), size_of_val(&children) as c_int);
+        for pid in children.into_iter().take(count.max(0) as usize).filter(|pid| *pid > 0) {
+            // 已经结束的，收掉就好。
+            if waitpid(pid, &mut status, NO_WAIT) == pid { continue }
+            let mut path = [0u8; 4096];
+            let length = proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32).max(0) as usize;
+            // 只结束软件自己带的辅助程序，不碰你打开的浏览器。
+            if std::path::Path::new(&*String::from_utf8_lossy(&path[..length])).starts_with(&ours) && kill(pid, KILL) == 0 { waitpid(pid, &mut status, 0); }
+        }
+    }
+}
+
 /// 让系统记住窗口的位置，退出后再打开还在原处。
 #[cfg(feature = "chromium")]
 pub fn keep_position(window: &Window) {

@@ -32,7 +32,7 @@ Both look and work the same. They differ in the engine that shows your mail page
 | **Engine** | Built into macOS | Chromium, as used by Chrome |
 | **Size** | Small | About 300 MB |
 | **Engine updates** | Come with macOS | Come only with a new Maildown version |
-| **When you close the window** | Stays in the background | Quits after you’ve used other apps for about 10 minutes, or sooner when memory is short. It stays open with a draft or download, and reopens at the same page |
+| **When you close the window** | Stays in the background | Stays in the Dock. After you’ve used other apps for about 3 minutes, Chromium stops and only a small part of the app keeps running, unless a draft or download is open. Opening it again returns to the same page |
 | **New versions** | Tells you in the sidebar | Check this page yourself |
 
 Both install as **Maildown**, so putting one in Applications replaces the other. Each keeps its own mailboxes and sign-ins, so you add them again when you switch. **About Maildown** shows “(Chromium)” if you have the trial.

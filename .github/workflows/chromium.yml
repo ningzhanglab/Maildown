@@ -5,6 +5,10 @@ on:
   pull_request:
     paths: [src/**, tests/mac.py, mac/Info.plist, Cargo.lock, scripts/build-chromium.sh, .github/workflows/chromium.yml]
   workflow_dispatch:
+    inputs:
+      compare:
+        description: Also compare the memory of the two engines. Takes about ten minutes.
+        type: boolean
   workflow_call:
     inputs:
       tested:
@@ -44,8 +48,7 @@ jobs:
           set -o pipefail
           python3 tests/mac.py 2> >(tee err.txt >&2) || { echo "::error title=stderr::$(grep -v 'network_service_instance_impl\|gpu_process_host' err.txt | head -c 3000 | tr '\n' ' ')"; exit 1; }
       - name: Memory comparison
-        # Only for comparing the two engines. Takes about ten minutes.
-        if: github.event_name == 'workflow_dispatch' && github.workflow == 'Maildown Chromium'
+        if: ${{ inputs.compare }}
         run: |
           export MACOSX_DEPLOYMENT_TARGET=14.0
           cargo build --locked --target aarch64-apple-darwin
