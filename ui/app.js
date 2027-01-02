@@ -18,7 +18,7 @@ const TEXT = {
     settingsLocked: '设置文件读不出来，这次的改动不会保存。原文件没有动，请重新打开软件再试。', settingsRestored: '设置文件坏了或不见了，已恢复上一份备份。', settingsLost: '设置文件坏了，也没有备份。坏文件已另存，需要重新添加邮箱。',
     saveFailed: '没有保存成功，请检查磁盘空间。', cleaning: '正在清除已删除邮箱的登录数据，会自动重试。', cleaningBrowser: '请关掉已删除邮箱的浏览器窗口，之后才能清除登录数据。', cleaned: '登录数据已清除。',
     update: (v) => `新版本 ${v}`, updateTip: '打开下载页面', updateFound: '有新版本，点下面那一行去下载。', upToDate: '已经是最新版本。', updateFailed: '没有查到，请稍后再试。',
-    menu: '菜单', site: '当前网站', stuck: '登录不了？改用浏览器窗口', renameName: '双击重命名', renameGroup: '重命名分类',
+    menu: '菜单', minimize: '最小化', maximize: '最大化', restore: '还原', close: '关闭', site: '当前网站', stuck: '登录不了？改用浏览器窗口', renameName: '双击重命名', renameGroup: '重命名分类',
     preset: { work: ['工作 Outlook', '工作'], outlook: ['个人 Outlook', '个人'], gmail: ['个人 Gmail', '个人'], custom: ['', '个人'] }, groups: {},
   },
   en: {
@@ -38,7 +38,7 @@ const TEXT = {
     settingsLocked: 'The settings file can’t be read, so changes won’t be saved. The file was left as is. Reopen Maildown to try again.', settingsRestored: 'The settings file was damaged or missing. The last backup was restored.', settingsLost: 'The settings file is damaged and there is no backup. A copy was kept. Add your mailboxes again.',
     saveFailed: 'Your change wasn’t saved. Check your disk space.', cleaning: 'Clearing sign-in data of the deleted mailbox. This retries by itself.', cleaningBrowser: 'Close the deleted mailbox’s browser window so its sign-in data can be cleared.', cleaned: 'Sign-in data cleared.',
     update: (v) => `Version ${v} is out`, updateTip: 'Open the download page', updateFound: 'A new version is out. Use the button below to download it.', upToDate: 'You have the latest version.', updateFailed: 'Couldn’t check. Try again later.',
-    menu: 'Menu', site: 'Current site', stuck: 'Can’t sign in? Use a browser window', renameName: 'Double-click to rename', renameGroup: 'Rename group',
+    menu: 'Menu', minimize: 'Minimize', maximize: 'Maximize', restore: 'Restore', close: 'Close', site: 'Current site', stuck: 'Can’t sign in? Use a browser window', renameName: 'Double-click to rename', renameGroup: 'Rename group',
     preset: { work: ['Work Outlook', 'Work'], outlook: ['Personal Outlook', 'Personal'], gmail: ['Personal Gmail', 'Personal'], custom: ['', 'Personal'] },
     groups: { 工作: 'Work', 个人: 'Personal', 学校: 'School', 其他: 'Other' },
   },
@@ -97,6 +97,7 @@ function showNote() {
 
 // 主程序每次状态变化都会调用。
 window.update = (next) => {
+  if (next.bar) window.paint(next.bar)
   // 主程序收起了表单（已保存，或用快捷键切换了邮箱），这里跟着收起。
   if (state.covered && !next.covered) form.hidden = true
   state = next
@@ -374,12 +375,25 @@ $('edge').onpointerdown = (e) => {
 }
 $('edge').ondblclick = () => { send('width'); send('widthDone') }
 
-// 左侧空白处可以拖动窗口，双击放大。
-$('side').addEventListener('mousedown', (e) => {
-  if (windows) return // 有系统自带的标题栏
+// 左侧空白处可以拖动窗口，双击放大。Windows 上只有最上面一条可以，网页上方那段也可以。
+for (const place of ['side', 'top']) $(place).addEventListener('mousedown', (e) => {
+  if (windows && e.clientY >= 40) return
   if (e.button !== 0 || e.target.closest('button, #edge')) return
   send(e.detail === 2 ? 'zoom' : 'drag')
 })
-$('menu').hidden = !windows
+$('menu').hidden = $('top').hidden = $('grip').hidden = !windows
+$('minimize').onclick = () => send('minimize')
+$('maximize').onclick = () => send('zoom')
+$('close').onclick = () => send('quit')
+$('grip').onmousedown = (e) => { if (e.button === 0) send('stretch') }
+// 网页上方那段标题栏，颜色由主程序从网页读来。
+window.paint = ({ color, dark, maximized }) => {
+  const top = $('top')
+  top.style.background = color ? `rgb(${color})` : ''
+  top.className = [color && (dark ? 'dark' : 'light'), maximized && 'full'].filter(Boolean).join(' ')
+  $('grip').hidden = maximized
+  $('maximize').dataset.tip = maximized ? 'restore' : 'maximize'
+  tip($('maximize'), $('maximize').dataset.tip)
+}
 $('menu').onclick = () => { const r = $('menu').getBoundingClientRect(); send('menu', [r.left, r.bottom + 4]) }
 send('ready')

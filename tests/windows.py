@@ -191,6 +191,27 @@ def raise_(app, at):
     time.sleep(.5)
 
 
+def pull(app, x, y, dx, dy):
+    """Press the mouse at this place of the app's window, move it and let go. Returns how far each edge went."""
+    def edges():
+        box = (ctypes.c_long * 4)()
+        user32.GetWindowRect(window(app), box)
+        return list(box)
+    before = edges()
+    if not in_front(app):
+        raise RuntimeError("Another program is in front, so the mouse was not used. Leave the PC alone and run this again.")
+    user32.SetCursorPos(before[0] + x, before[1] + y)
+    time.sleep(.3)
+    user32.mouse_event(2, 0, 0, 0, 0)
+    time.sleep(.5)
+    for step in range(1, 11):
+        user32.SetCursorPos(before[0] + x + dx * step // 10, before[1] + y + dy * step // 10)
+        time.sleep(.03)
+    user32.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(.7)
+    return [now - then for now, then in zip(edges(), before)]
+
+
 def picture(handle, width, height):
     """What one window shows, drawn by the window itself."""
     from PIL import Image
@@ -470,6 +491,12 @@ def habits():
     check("Ctrl + \\ folds the sidebar", config()["collapsed"])
     shot(app, "collapsed")
     keys(app, 0x11, 0xDC)
+    moved = pull(app, 600, 20, 60, 50)
+    check("the title bar moves the window", all(abs(a - b) < 15 for a, b in zip(moved, (60, 50, 60, 50))), moved)
+    check("typing still goes to the page after that", ask(app, "page", "document.hasFocus()"))
+    moved = pull(app, 120, 2, 0, 40)
+    check("the top edge changes its height", moved[0] == moved[2] == moved[3] == 0 and abs(moved[1] - 40) < 15, moved)
+    check("and after this", ask(app, "page", "document.hasFocus()"))
     menu = lambda: any(kind_of(handle) == MENU for handle in windows(app))
     do(app, "menu", [10, 40], 1)
     opened = until(menu, 5)
@@ -518,16 +545,45 @@ def covering():
 
 def matching():
     blue, plain = mailbox("/blue"), mailbox("/a")
-    tint = lambda: next((line for line in reversed(output) if line.startswith("TINT")), None)
     app = start(blue, plain)
-    check("the title bar has the colour of the page below", until(lambda: tint() == "TINT [15, 108, 189]", 10), tint())
+    colour = lambda name="#top": ask(app, "ui", f"getComputedStyle(document.querySelector('{name}')).backgroundColor")
+    side = colour("#side")
+    check("the title bar has the colour of the page below", until(lambda: colour() == "rgb(15, 108, 189)", 10), colour())
+    check("the sidebar keeps its own up to the top", colour("#side") == side and ask(app, "ui", "document.elementFromPoint(60, 8).closest('#side') !== null"), colour("#side"))
     shot(app, "blue")
     do(app, "select", plain["id"], 2)
-    check("it follows when you switch", until(lambda: tint() == "TINT [255, 255, 255]", 10), tint())
+    check("it follows when you switch", until(lambda: colour() == "rgb(255, 255, 255)", 10), colour())
     do(app, "select", blue["id"], .5)
-    check("and when you return", until(lambda: tint() == "TINT [15, 108, 189]", 10), tint())
-    do(app, "ui", "openForm()", 2)
-    check("over the settings form it matches the sidebar", tint() in ("TINT [235, 236, 238]", "TINT [38, 40, 43]"), tint())
+    check("and when you return", until(lambda: colour() == "rgb(15, 108, 189)", 10), colour())
+    do(app, "ui", "openForm()", 1)
+    check("over the settings form it matches the form", until(lambda: colour() == colour("body"), 5), (colour(), colour("body")))
+    stop(app)
+
+
+def framing():
+    a = mailbox("/a")
+    app = start(a)
+    gap = lambda: ask(app, "ui", "innerHeight") - ask(app, "page", "innerHeight")
+    check("the page starts below the title bar", gap() == 32, gap())
+    size = ask(app, "ui", "[innerWidth, innerHeight]")
+    click = lambda name: ask(app, "ui", f"(document.getElementById('{name}').click(), 1)")
+    click("maximize")
+    check("maximizing works", until(lambda: user32.IsZoomed(window(app)), 5) and until(lambda: ask(app, "ui", "document.getElementById('top').className").endswith("full"), 5))
+    check("nothing is cut off when maximized", gap() == 32, gap())
+    shot(app, "maximized")
+    click("maximize")
+    check("and so does going back", until(lambda: not user32.IsZoomed(window(app)), 5) and until(lambda: ask(app, "ui", "[innerWidth, innerHeight]") == size, 5), size)
+    click("minimize")
+    check("minimizing works", until(lambda: user32.IsIconic(window(app)), 5))
+    user32.ShowWindow(window(app), 9)
+    for _ in range(2):
+        time.sleep(1)
+        click("close")
+        check("the close button quits", until(lambda: app.poll() is not None, 10), app.poll())
+        stop(app)
+        app = start()
+        now = ask(app, "ui", "[innerWidth, innerHeight]")
+        check("the window comes back at the same size", all(abs(x - y) <= 1 for x, y in zip(now, size)), (size, now))
     stop(app)
 
 
@@ -541,7 +597,7 @@ def updates():
 
 
 # These can run side by side: each has its own folder, server and app.
-APART = ("sign_ins", "links failing", "signing_in updates", "sleeping", "refreshing away", "leaving recovering", "covering matching")
+APART = ("sign_ins", "links failing", "signing_in updates", "sleeping", "refreshing away", "leaving recovering", "covering matching", "framing")
 # This one presses keys, so no other window may take the keyboard meanwhile.
 ALONE = "habits"
 

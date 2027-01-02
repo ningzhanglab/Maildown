@@ -16,10 +16,10 @@ use uuid::Uuid;
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     Win32::{
-        Foundation::{COLORREF, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, RECT, WPARAM},
+        Foundation::{COLORREF, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, RECT, WPARAM},
         Globalization::GetUserDefaultUILanguage,
         Graphics::{
-            Dwm::{DWMWA_CAPTION_COLOR, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmGetWindowAttribute, DwmSetWindowAttribute},
+            Dwm::{DWMWA_CAPTION_COLOR, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute, DwmSetWindowAttribute},
             Gdi::{CombineRgn, CreateRectRgn, CreateRectRgnIndirect, DeleteObject, EnumDisplayMonitors, GetWindowRgnBox, HDC, HMONITOR, HRGN, NULLREGION, RGN_AND, RGN_DIFF, RGN_ERROR, RGN_OR},
         },
         System::{
@@ -30,7 +30,8 @@ use windows::{
         UI::{
             Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT},
-            Shell::ShellExecuteW,
+            HiDpi::{AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi},
+            Shell::{DefSubclassProc, SetWindowSubclass, ShellExecuteW},
             WindowsAndMessaging::*,
         },
     },
@@ -256,25 +257,65 @@ pub fn color(answer: &str) -> Option<[u8; 3]> {
     parts.try_into().ok()
 }
 
-/// 给标题栏上色；没有指定颜色时与侧边栏相同，即 style.css 的 --side。图标和文字的深浅跟着底色走。
-/// Windows 10 不支持，仍用系统的颜色；高对比度模式也不改。返回用了什么颜色。
-pub fn tint(window: &Window, color: Option<[u8; 3]>) -> [u8; 3] {
-    let side = if window.theme() == Theme::Dark { [0x26, 0x28, 0x2b] } else { [0xeb, 0xec, 0xee] };
-    let [r, g, b] = color.unwrap_or(side);
+/// 弹窗用系统的标题栏，颜色与侧边栏相同，即 style.css 的 --side。
+/// Windows 10 不支持，仍用系统的颜色；高对比度模式也不改。
+pub fn tint(window: &Window) {
     let mut contrast = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
     let size = contrast.cbSize;
     let _ = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, size, Some((&raw mut contrast).cast()), Default::default()) };
-    if contrast.dwFlags.contains(HCF_HIGHCONTRASTON) { return [r, g, b] }
-    let (back, dark) = (COLORREF(u32::from_le_bytes([r, g, b, 0])), BOOL::from(is_dark([r, g, b])));
+    if contrast.dwFlags.contains(HCF_HIGHCONTRASTON) { return }
+    let side = COLORREF(u32::from_le_bytes(if window.theme() == Theme::Dark { [0x26, 0x28, 0x2b, 0] } else { [0xeb, 0xec, 0xee, 0] }));
+    let _ = unsafe { DwmSetWindowAttribute(handle(window), DWMWA_CAPTION_COLOR, (&raw const side).cast(), size_of::<COLORREF>() as u32) };
+}
+
+/// 主窗口的标题栏由界面自己画，左右两段才能用不同的颜色。边框、阴影和贴边分屏仍是系统的。
+pub fn own_title_bar(window: &Window) {
+    let window = handle(window);
     unsafe {
-        let _ = DwmSetWindowAttribute(handle(window), DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), size_of::<BOOL>() as u32);
-        let _ = DwmSetWindowAttribute(handle(window), DWMWA_CAPTION_COLOR, (&raw const back).cast(), size_of::<COLORREF>() as u32);
+        if SetWindowSubclass(window, Some(frame_proc), 1, 0).as_bool() {
+            let _ = SetWindowPos(window, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        }
     }
-    [r, g, b]
+}
+
+unsafe extern "system" fn frame_proc(window: HWND, msg: u32, w: WPARAM, l: LPARAM, _: usize, _: usize) -> LRESULT {
+    unsafe {
+        match msg {
+            // 系统算好四边以后，把上面的标题栏还给内容。铺满屏幕时，窗口会超出屏幕一个边框，要让开。
+            WM_NCCALCSIZE if w.0 != 0 => {
+                let area = &raw mut (*(l.0 as *mut NCCALCSIZE_PARAMS)).rgrc[0];
+                let top = (*area).top;
+                let result = DefSubclassProc(window, msg, w, l);
+                let dpi = GetDpiForWindow(window);
+                let over = if IsZoomed(window).as_bool() { GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi) } else { 0 };
+                (*area).top = top + over;
+                result
+            }
+            // 窗口库以为还有系统标题栏，换到缩放不同的屏幕时会多算一截。用系统建议的大小。
+            WM_DPICHANGED => {
+                let r = *(l.0 as *const RECT);
+                let result = DefSubclassProc(window, msg, w, l);
+                if !IsZoomed(window).as_bool() { let _ = SetWindowPos(window, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE); }
+                result
+            }
+            _ => DefSubclassProc(window, msg, w, l),
+        }
+    }
+}
+
+/// 窗口库算大小时，以为系统标题栏占的高度。
+pub fn title_height(window: &Window) -> f64 {
+    let window = handle(window);
+    let mut r = RECT::default();
+    unsafe {
+        let (style, ex) = (WINDOW_STYLE(GetWindowLongW(window, GWL_STYLE) as u32), WINDOW_EX_STYLE(GetWindowLongW(window, GWL_EXSTYLE) as u32));
+        let _ = AdjustWindowRectExForDpi(&mut r, style, false, ex, GetDpiForWindow(window));
+    }
+    f64::from(-r.top)
 }
 
 /// 在这个底色上，白字是否比黑字清楚。
-fn is_dark([r, g, b]: [u8; 3]) -> bool { 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) < 140_000 }
+pub fn is_dark([r, g, b]: [u8; 3]) -> bool { 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) < 140_000 }
 
 /// 在别的虚拟桌面上，或被系统藏了起来。
 fn cloaked(window: HWND) -> bool {

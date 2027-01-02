@@ -118,7 +118,7 @@ form footer #remove.sure{color:var(--bad)}
 .narrow #site{left:76px}
 .narrow #note:not(:empty){position:fixed;z-index:1;left:76px;right:0;bottom:0;height:32px;margin:0;padding:0 16px;display:flex;align-items:center;background:var(--side);box-shadow:inset 0 1px var(--line);color:var(--ink)}
 
-/* Windows：有系统自带的标题栏，不用给三个圆点留位置 */
+/* Windows：没有三个圆点。标题栏自己画：侧边栏通到顶，右边一段与下面的网页同色 */
 .windows{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}
 .windows .tag,.windows .lettered i{font-family:"Segoe UI","Microsoft YaHei UI",sans-serif}
 .windows aside{padding-top:48px}
@@ -127,3 +127,16 @@ form footer #remove.sure{color:var(--bad)}
 .windows.narrow aside{padding-top:78px}
 .windows.narrow .head{top:8px;left:24px;right:auto;flex-direction:column}
 .windows.narrow #collapse{margin-left:0}
+#top{position:fixed;z-index:1;top:0;left:var(--w,200px);right:0;height:32px;display:flex;justify-content:flex-end;background:var(--top,var(--pane));color:var(--ink)}
+.narrow #top{left:76px}
+#top.light{color:#1b1b1b}
+#top.dark{color:#fff}
+#top button{width:46px;height:32px;display:grid;place-items:center}
+#top button:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+#top button:active{background:color-mix(in srgb,currentColor 16%,transparent)}
+#top #close:hover{background:#c42b1c;color:#fff}
+#top svg{width:10px;height:10px;stroke-width:1}
+#top:not(.full) #maximize svg+svg,#top.full #maximize svg:first-child{display:none}
+#grip{position:fixed;z-index:2;top:0;left:0;right:0;height:4px;cursor:ns-resize}
+.windows #site{top:32px}
+.windows:has(#site:not([hidden])) #top{--top:var(--side)}

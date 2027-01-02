@@ -48,6 +48,11 @@ const NARROWEST: f64 = 168.0;
 const WIDEST: f64 = 320.0;
 /// 收起后的宽度，刚好容下窗口左上角的三个按钮。
 const RAIL: f64 = 76.0;
+/// 界面自己画的标题栏的高度，与 style.css 一致。别的系统不用。
+const TITLE: f64 = if cfg!(windows) { 32.0 } else { 0.0 };
+/// 标题栏的颜色，以及窗口有没有铺满屏幕。
+#[cfg(windows)]
+type Bar = (Option<[u8; 3]>, bool);
 /// 界面只能用自带的脚本、样式和图片。
 const POLICY: &str = "default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self' 'unsafe-inline'";
 const LOAD_TIMEOUT: Duration = Duration::from_secs(20);
@@ -271,9 +276,9 @@ struct App {
     /// 关窗口前正在问网页：第几次问，还差几个没回答。
     #[cfg(windows)]
     asking: (u64, usize),
-    /// 标题栏现在的颜色。
+    /// 标题栏现在的样子。
     #[cfg(windows)]
-    tinted: Cell<Option<[u8; 3]>>,
+    painted: Cell<Option<Bar>>,
     /// 可以退出了。
     #[cfg(windows)]
     leaving: bool,
@@ -491,7 +496,7 @@ impl App {
     fn page_bounds(&self, id: Uuid) -> Rect {
         let top = if self.status.get(&id).is_some_and(|s| s.site.is_some()) { BAR } else { 0.0 };
         let bottom = if self.notice && self.config.collapsed { BAR } else { 0.0 };
-        self.bounds(self.sidebar(), top, bottom)
+        self.bounds(self.sidebar(), TITLE + top, bottom)
     }
 
     fn layout(&self) {
@@ -509,17 +514,20 @@ impl App {
         }
     }
 
-    /// 标题栏的颜色与它下面的网页一致。下面是设置页、提示或域名栏时，与侧边栏一致。
+    /// 网页上方那段标题栏的样子：颜色与它下面的网页一致，不知道时由界面自己定。
+    #[cfg(windows)]
+    fn bar(&self) -> Bar {
+        let below = self.config.selected.filter(|id| !self.covered && self.item(*id).is_some_and(|m| m.mode == "inside")).and_then(|id| self.status.get(&id));
+        (below.filter(|s| !s.failed && s.site.is_none()).and_then(|s| s.top), self.window.is_maximized())
+    }
+    #[cfg(windows)]
+    fn bar_state((color, maximized): Bar) -> Value { json!({ "color": color, "dark": color.map(win::is_dark), "maximized": maximized }) }
+
     #[cfg(windows)]
     fn paint(&self) {
-        let below = self.config.selected.filter(|id| !self.covered && self.item(*id).is_some_and(|m| m.mode == "inside")).and_then(|id| self.status.get(&id));
-        let color = below.filter(|s| !s.failed && s.site.is_none()).and_then(|s| s.top);
-        // 没指定颜色时也可能变，例如系统切换了深浅色，那时会先清空 `tinted`。
-        if self.tinted.get().is_some() && self.tinted.get() == color { return }
-        let used = win::tint(&self.window, color);
-        #[cfg(debug_assertions)]
-        if self.tinted.get() != Some(used) { println!("TINT {used:?}") }
-        self.tinted.set(Some(used));
+        let bar = self.bar();
+        if self.painted.replace(Some(bar)) == Some(bar) { return }
+        if let Some(ui) = &self.ui { let _ = ui.evaluate_script(&format!("window.paint&&paint({})", Self::bar_state(bar))); }
     }
 
     /// 看看网页最上面是什么颜色。只由软件去问，网页不能主动来改。
@@ -1285,7 +1293,18 @@ impl App {
             "about" => win::about(&self.window, self.zh()),
             #[cfg(windows)]
             "quit" => win::close(&self.window),
+            // 点过标题栏，键盘输入仍留在网页里。
+            #[cfg(windows)]
+            "drag" => { self.enter_page(); let _ = self.window.drag_window(); }
+            #[cfg(windows)]
+            "stretch" => { self.enter_page(); let _ = self.window.drag_resize_window(tao::window::ResizeDirection::North); }
+            #[cfg(windows)]
+            "minimize" => self.window.set_minimized(true),
+            #[cfg(windows)]
+            "zoom" => { self.window.set_maximized(!self.window.is_maximized()); self.enter_page() }
+            #[cfg(not(windows))]
             "drag" => { let _ = self.window.drag_window(); }
+            #[cfg(not(windows))]
             "zoom" => self.window.set_maximized(!self.window.is_maximized()),
             "browser" => self.open_in_browser()?,
             // 软件里登录不了时，把这个邮箱改成用单独的浏览器窗口打开。
@@ -1334,6 +1353,8 @@ impl App {
             v
         }).collect();
         let state = json!({ "items": items, "selected": self.config.selected, "covered": self.covered, "collapsed": self.config.collapsed, "width": self.width(), "rareOpen": self.config.rare_open, "lang": if self.zh() { "zh" } else { "en" }, "error": error, "note": note, "problem": problem, "update": updates::newer(&self.config.latest).then_some(&self.config.latest) });
+        #[cfg(windows)]
+        let state = { let mut state = state; state["bar"] = Self::bar_state(self.bar()); state };
         if let Some(ui) = &self.ui { let _ = ui.evaluate_script(&format!("window.update&&update({state})")); }
     }
 
@@ -1375,6 +1396,8 @@ impl App {
         #[cfg(windows)]
         if self.window.is_minimized() || self.window.is_maximized() { return self.save() }
         let s = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
+        #[cfg(windows)]
+        let s = LogicalSize::new(s.width, s.height - win::title_height(&self.window) / self.window.scale_factor());
         self.config.size = Some((s.width, s.height));
         self.save();
     }
@@ -1648,6 +1671,8 @@ fn main() {
         builder.with_window_icon(win::icon()).with_taskbar_icon(win::icon())
     };
     let window = builder.build(&event_loop).expect("无法创建窗口");
+    #[cfg(windows)]
+    win::own_title_bar(&window);
     #[cfg(target_os = "linux")]
     let fixed = {
         use gtk::prelude::*;
@@ -1682,7 +1707,7 @@ fn main() {
         #[cfg(windows)]
         asking: (0, 0),
         #[cfg(windows)]
-        tinted: Cell::new(None),
+        painted: Cell::new(None),
         #[cfg(windows)]
         leaving: false,
         #[cfg(all(windows, debug_assertions))]
@@ -1756,7 +1781,7 @@ fn main() {
             #[cfg(not(windows))]
             Event::WindowEvent { window_id, event: WindowEvent::Focused(false), .. } if window_id == app.window.id() => app.unused = Some(Instant::now()),
             #[cfg(windows)]
-            Event::WindowEvent { event: WindowEvent::ThemeChanged(_), .. } => { app.tinted.set(None); app.paint(); app.popups.tint() }
+            Event::WindowEvent { event: WindowEvent::ThemeChanged(_), .. } => app.popups.tint(),
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.layout(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 app.remember_size();
