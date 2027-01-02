@@ -79,6 +79,8 @@ const ASK_AGAIN: Duration = Duration::from_secs(60);
 /// 刷新时，关掉旧网页后等这么久再打开，让旧的进程真正退出。马上打开会接着用旧进程，内存降不下来。
 const SETTLE: Duration = Duration::from_secs(2);
 const TOUCHED: &str = include_str!("page/touched.js");
+#[cfg(windows)]
+const TOP: &str = include_str!("page/top.js");
 const UNFINISHED: &str = include_str!("page/unfinished.js");
 const CRASH_GAP: Duration = Duration::from_secs(30);
 
@@ -153,6 +155,9 @@ struct Status {
     opened: Option<Instant>,
     /// 上次问它有没有没写完的内容的时间。
     asked: Cell<Option<Instant>>,
+    /// 网页最上面的颜色，标题栏跟着用。
+    #[cfg(windows)]
+    top: Option<[u8; 3]>,
     downloads: u32,
     /// 休眠前所在的页面。
     resume: Option<String>,
@@ -218,6 +223,11 @@ enum Msg {
     Purged(Uuid),
     #[cfg(any(target_os = "macos", windows))]
     Menu(String),
+    /// 去看网页最上面的颜色，以及看到的结果。
+    #[cfg(windows)]
+    AskTop(Uuid),
+    #[cfg(windows)]
+    Top(Uuid, String),
     /// 网页关掉了自己。
     #[cfg(windows)]
     Closed(Uuid),
@@ -261,6 +271,9 @@ struct App {
     /// 关窗口前正在问网页：第几次问，还差几个没回答。
     #[cfg(windows)]
     asking: (u64, usize),
+    /// 标题栏现在的颜色。
+    #[cfg(windows)]
+    tinted: Cell<Option<[u8; 3]>>,
     /// 可以退出了。
     #[cfg(windows)]
     leaving: bool,
@@ -484,13 +497,37 @@ impl App {
     fn layout(&self) {
         // 最小化时窗口大小是 0，不能让网页跟着缩小。恢复时会再排一次。
         #[cfg(windows)]
-        if self.window.is_minimized() { return }
+        {
+            self.paint();
+            if self.window.is_minimized() { return }
+        }
         if let Some(ui) = &self.ui { let _ = ui.set_bounds(self.bounds(0.0, 0.0, 0.0)); }
         for (id, view) in &self.views {
             let show = Some(*id) == self.config.selected && !self.covered && !self.status.get(id).is_some_and(|s| s.failed);
             if show { let _ = view.set_bounds(self.page_bounds(*id)); }
             let _ = view.set_visible(show);
         }
+    }
+
+    /// 标题栏的颜色与它下面的网页一致。下面是设置页、提示或域名栏时，与侧边栏一致。
+    #[cfg(windows)]
+    fn paint(&self) {
+        let below = self.config.selected.filter(|id| !self.covered && self.item(*id).is_some_and(|m| m.mode == "inside")).and_then(|id| self.status.get(&id));
+        let color = below.filter(|s| !s.failed && s.site.is_none()).and_then(|s| s.top);
+        // 没指定颜色时也可能变，例如系统切换了深浅色，那时会先清空 `tinted`。
+        if self.tinted.get().is_some() && self.tinted.get() == color { return }
+        let used = win::tint(&self.window, color);
+        #[cfg(debug_assertions)]
+        if self.tinted.get() != Some(used) { println!("TINT {used:?}") }
+        self.tinted.set(Some(used));
+    }
+
+    /// 看看网页最上面是什么颜色。只由软件去问，网页不能主动来改。
+    #[cfg(windows)]
+    fn ask_top(&self, id: Uuid) {
+        if self.config.selected != Some(id) || self.covered { return }
+        let (Some(view), proxy) = (self.views.get(&id), self.proxy.clone()) else { return };
+        let _ = view.evaluate_script_with_callback(TOP, move |answer| { let _ = proxy.send_event(Msg::Top(id, answer)); });
     }
 
     fn start_loading(&mut self, id: Uuid) {
@@ -791,6 +828,7 @@ impl App {
             let here = win::in_front();
             #[cfg(debug_assertions)]
             let here = here && !self.idle;
+            if here && let Some(id) = self.config.selected.filter(|_| self.away.is_none()) { self.ask_top(id) }
             if here { self.unused = None } else { self.unused.get_or_insert_with(Instant::now); }
         }
         self.doze();
@@ -1368,6 +1406,13 @@ impl App {
                 if was_failed { self.layout() }
                 if waiting { self.expect_page(id) }
                 if finished { self.ask_icon(id, &url); self.doze() }
+                // 网页载入后往往还要过一会儿才画好。
+                #[cfg(windows)]
+                if finished {
+                    self.ask_top(id);
+                    let proxy = self.proxy.clone();
+                    std::thread::spawn(move || for wait in [1, 2, 3] { std::thread::sleep(Duration::from_secs(wait)); let _ = proxy.send_event(Msg::AskTop(id)); });
+                }
             }
             Msg::Timeout(id, attempt) => {
                 if !self.status.get(&id).is_some_and(|s| s.attempt == attempt && s.loading) { return }
@@ -1449,6 +1494,14 @@ impl App {
                 let (Some(view), Some(s)) = (self.views.get(&id), self.status.get(&id)) else { return };
                 // Chromium 偶尔会停在别的网站，没有退回来。
                 if s.place == Some(Place::Mail) && view.url().is_ok_and(|url| place(&url, &home) != Place::Mail) { let _ = view.load_url(&home); }
+                return
+            }
+            #[cfg(windows)]
+            Msg::AskTop(id) => { self.ask_top(id); return }
+            #[cfg(windows)]
+            Msg::Top(id, answer) => {
+                if let Some(s) = self.status.get_mut(&id) { s.top = win::color(&answer) }
+                self.paint();
                 return
             }
             #[cfg(windows)]
@@ -1629,6 +1682,8 @@ fn main() {
         #[cfg(windows)]
         asking: (0, 0),
         #[cfg(windows)]
+        tinted: Cell::new(None),
+        #[cfg(windows)]
         leaving: false,
         #[cfg(all(windows, debug_assertions))]
         idle: false,
@@ -1700,6 +1755,8 @@ fn main() {
             Event::WindowEvent { event: WindowEvent::Focused(false), .. } => {}
             #[cfg(not(windows))]
             Event::WindowEvent { window_id, event: WindowEvent::Focused(false), .. } if window_id == app.window.id() => app.unused = Some(Instant::now()),
+            #[cfg(windows)]
+            Event::WindowEvent { event: WindowEvent::ThemeChanged(_), .. } => { app.tinted.set(None); app.paint(); app.popups.tint() }
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.layout(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 app.remember_size();

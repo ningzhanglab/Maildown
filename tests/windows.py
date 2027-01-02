@@ -34,6 +34,7 @@ SHOTS.mkdir(parents=True, exist_ok=True)
 WROTE = "<script>document.querySelector('textarea').dispatchEvent(new InputEvent('input', { bubbles: true }))</script>"
 PAGES = {
     "/draft": "<title>Draft</title><textarea style='width:500px;height:200px'>An unfinished message</textarea>" + WROTE,
+    "/blue": "<title>Blue</title><style>body{margin:0}</style><header style='background:#0f6cbd;height:48px'></header>Inbox",
     "/new": "<title>New</title><div contenteditable style='width:500px;height:300px'></div>",
     "/search": "<title>Search</title><input aria-label='Search mail' value='budget'>",
     "/done": "<title>Done</title><script>setTimeout(() => window.close(), 1500)</script>",
@@ -120,7 +121,7 @@ def until(test, wait=15):
 started = []
 
 
-def start(*items, **env):
+def start(*items, at=None, **env):
     if items:
         (DATA / "mailboxes.json").write_text(json.dumps(dict(items=items, selected=items[0]["id"], pendingDelete=[], lang="en")), encoding="utf-8")
     output.clear()
@@ -128,6 +129,9 @@ def start(*items, **env):
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, text=True, encoding="utf-8")
     started.append(app)
     threading.Thread(target=lambda: output.extend(line.strip() for line in app.stdout), daemon=True).start()
+    # Before anything else covers it, if the test depends on being seen.
+    if at and until(lambda: window(app), 30):
+        raise_(app, at)
     if not until(lambda: ask(app, "ui", "document.querySelectorAll('.box').length") is not None, 60):
         print("The interface never answered", app.poll(), output[-5:], flush=True)
     time.sleep(3)
@@ -377,9 +381,7 @@ def failing():
 
 def sleeping():
     a, draft, new, search = mailbox("/a"), mailbox("/draft"), mailbox("/new"), mailbox("/search")
-    app = start(a, draft, new, search, MAILDOWN_MINUTE="3")
-    # Other tests have windows too. One that covers this would send it to sleep.
-    raise_(app, (0, 0))
+    app = start(a, draft, new, search, at=(0, 0), MAILDOWN_MINUTE="3")
     for m in (draft, new, search):
         do(app, "select", m["id"], 3)
     check("mailboxes you switch away from go to sleep", until(lambda: slept(a) == 1), output[-4:])
@@ -395,8 +397,7 @@ def sleeping():
 
 def away():
     a = mailbox("/a")
-    app = start(a, MAILDOWN_MINUTE="1")
-    raise_(app, (40, 40))
+    app = start(a, at=(40, 40), MAILDOWN_MINUTE="1")
     visits = len(hits["/a"])
     do(app, "occlude", True, 0)
     check("the current one sleeps when out of sight for long", until(lambda: slept(a) == 1, 25), output[-4:])
@@ -408,8 +409,7 @@ def away():
 def refreshing():
     a = mailbox("/a")
     visits = 0
-    app = start(a, MAILDOWN_MINUTE="0.1")
-    raise_(app, (80, 80))
+    app = start(a, at=(80, 80), MAILDOWN_MINUTE="0.1")
     first = pages()
     do(app, "unused", wait=0)
     check("one left open for long is opened afresh", until(lambda: f"REFRESH {a['id']}" in output and len(hits["/a"]) >= visits + 2, 20), output[-3:])
@@ -502,8 +502,7 @@ def cover(app, part=1):
 
 def covering():
     a = mailbox("/a")
-    app = start(a, MAILDOWN_MINUTE="0.5")
-    raise_(app, (160, 160))
+    app = start(a, at=(160, 160), MAILDOWN_MINUTE="0.5")
     visits = len(hits["/a"])
     other = cover(app, .5)
     time.sleep(8)
@@ -513,6 +512,21 @@ def covering():
     check("the current one sleeps when other windows cover it", until(lambda: slept(a) == 1, 20), output[-4:])
     other.kill()
     check("it is back when they are gone", until(lambda: len(hits["/a"]) == visits + 1, 10), (visits, len(hits["/a"])))
+    stop(app)
+
+
+def matching():
+    blue, plain = mailbox("/blue"), mailbox("/a")
+    tint = lambda: next((line for line in reversed(output) if line.startswith("TINT")), None)
+    app = start(blue, plain)
+    check("the title bar has the colour of the page below", until(lambda: tint() == "TINT [15, 108, 189]", 10), tint())
+    shot(app, "blue")
+    do(app, "select", plain["id"], 2)
+    check("it follows when you switch", until(lambda: tint() == "TINT [255, 255, 255]", 10), tint())
+    do(app, "select", blue["id"], .5)
+    check("and is right at once when you return", tint() == "TINT [15, 108, 189]", tint())
+    do(app, "ui", "openForm()", 2)
+    check("over the settings form it matches the sidebar", tint() in ("TINT [235, 236, 238]", "TINT [38, 40, 43]"), tint())
     stop(app)
 
 
@@ -526,7 +540,7 @@ def updates():
 
 
 # These can run side by side: each has its own folder, server and app.
-APART = ("sign_ins", "links failing", "signing_in updates", "sleeping", "refreshing away", "leaving recovering", "covering")
+APART = ("sign_ins", "links failing", "signing_in updates", "sleeping", "refreshing away", "leaving recovering", "covering matching")
 # This one presses keys, so no other window may take the keyboard meanwhile.
 ALONE = "habits"
 

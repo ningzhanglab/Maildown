@@ -81,6 +81,8 @@ impl Popups {
         #[cfg(windows)]
         let window = window.with_window_icon(crate::win::icon());
         let window = window.build(&self.target)?;
+        #[cfg(windows)]
+        crate::win::tint(&window, None);
         let id = window.id();
         let send = |event: fn(String) -> PopupEvent| { let proxy = self.proxy.clone(); move |text: String| { let _ = proxy.send_event(Msg::Popup(id, event(text))); } };
         let (titled, arrived) = (send(PopupEvent::Title), send(PopupEvent::Arrived));
@@ -181,6 +183,9 @@ impl Popups {
         println!("POPUP {title}");
     }
 
+    /// 系统切换了深浅色。
+    #[cfg(windows)]
+    pub fn tint(&self) { for p in self.open.borrow().values() { crate::win::tint(&p.window, None); } }
     pub fn close(&self, id: WindowId) { self.handle(id, PopupEvent::Close) }
     #[cfg(debug_assertions)]
     pub fn count(&self) -> usize { self.open.borrow().len() }

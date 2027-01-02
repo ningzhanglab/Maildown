@@ -11,7 +11,7 @@ use std::{
     time::Instant,
 };
 
-use tao::{event_loop::EventLoopProxy, platform::windows::{IconExtWindows, WindowExtWindows}, window::{Icon, Window}};
+use tao::{event_loop::EventLoopProxy, platform::windows::{IconExtWindows, WindowExtWindows}, window::{Icon, Theme, Window}};
 use uuid::Uuid;
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
@@ -19,7 +19,7 @@ use windows::{
         Foundation::{COLORREF, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, RECT, WPARAM},
         Globalization::GetUserDefaultUILanguage,
         Graphics::{
-            Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+            Dwm::{DWMWA_CAPTION_COLOR, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DWMWA_USE_IMMERSIVE_DARK_MODE, DwmGetWindowAttribute, DwmSetWindowAttribute},
             Gdi::{CombineRgn, CreateRectRgn, CreateRectRgnIndirect, DeleteObject, EnumDisplayMonitors, GetWindowRgnBox, HDC, HMONITOR, HRGN, NULLREGION, RGN_AND, RGN_DIFF, RGN_ERROR, RGN_OR},
         },
         System::{
@@ -28,6 +28,7 @@ use windows::{
             Threading::CreateMutexW,
         },
         UI::{
+            Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
             Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT},
             Shell::ShellExecuteW,
             WindowsAndMessaging::*,
@@ -248,6 +249,33 @@ fn shortcut(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
 
 fn handle(window: &Window) -> HWND { HWND(window.hwnd() as _) }
 
+/// 网页脚本给出的颜色，只认三个 0 到 255 的数字。
+pub fn color(answer: &str) -> Option<[u8; 3]> {
+    let text: String = serde_json::from_str(answer).ok()?;
+    let parts: Vec<u8> = text.split(',').map(|n| n.parse().ok()).collect::<Option<_>>()?;
+    parts.try_into().ok()
+}
+
+/// 给标题栏上色；没有指定颜色时与侧边栏相同，即 style.css 的 --side。图标和文字的深浅跟着底色走。
+/// Windows 10 不支持，仍用系统的颜色；高对比度模式也不改。返回用了什么颜色。
+pub fn tint(window: &Window, color: Option<[u8; 3]>) -> [u8; 3] {
+    let side = if window.theme() == Theme::Dark { [0x26, 0x28, 0x2b] } else { [0xeb, 0xec, 0xee] };
+    let [r, g, b] = color.unwrap_or(side);
+    let mut contrast = HIGHCONTRASTW { cbSize: size_of::<HIGHCONTRASTW>() as u32, ..Default::default() };
+    let size = contrast.cbSize;
+    let _ = unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST, size, Some((&raw mut contrast).cast()), Default::default()) };
+    if contrast.dwFlags.contains(HCF_HIGHCONTRASTON) { return [r, g, b] }
+    let (back, dark) = (COLORREF(u32::from_le_bytes([r, g, b, 0])), BOOL::from(is_dark([r, g, b])));
+    unsafe {
+        let _ = DwmSetWindowAttribute(handle(window), DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const dark).cast(), size_of::<BOOL>() as u32);
+        let _ = DwmSetWindowAttribute(handle(window), DWMWA_CAPTION_COLOR, (&raw const back).cast(), size_of::<COLORREF>() as u32);
+    }
+    [r, g, b]
+}
+
+/// 在这个底色上，白字是否比黑字清楚。
+fn is_dark([r, g, b]: [u8; 3]) -> bool { 299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b) < 140_000 }
+
 /// 在别的虚拟桌面上，或被系统藏了起来。
 fn cloaked(window: HWND) -> bool {
     let mut cloaked = 0u32;
@@ -420,6 +448,13 @@ pub fn browser_running(profile: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_plain_colors_are_accepted() {
+        assert_eq!(color("\"15,108,189\""), Some([15, 108, 189]));
+        for answer in ["", "null", "\"\"", "\"1,2\"", "\"1,2,3,4\"", "\"1,2,256\"", "\"red\"", "[1,2,3]"] { assert_eq!(color(answer), None, "{answer}") }
+        assert!(is_dark([15, 108, 189]) && is_dark([0x26, 0x28, 0x2b]) && !is_dark([0xeb, 0xec, 0xee]));
+    }
 
     #[test]
     fn shortcuts_follow_windows_habits() {
