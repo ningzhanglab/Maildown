@@ -3,7 +3,7 @@
 name: Maildown Chromium
 on:
   pull_request:
-    paths: [src/chromium.rs, src/helper.rs, scripts/build-chromium.sh, .github/workflows/chromium.yml]
+    paths: [src/**, tests/mac.py, mac/Info.plist, Cargo.lock, scripts/build-chromium.sh, .github/workflows/chromium.yml]
   workflow_dispatch:
   workflow_call:
 permissions:

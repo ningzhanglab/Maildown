@@ -217,13 +217,28 @@ def links():
     app = start(a)
     check("mail pages cannot reach the app", until(lambda: "/bridge-undefined" in hits), [k for k in hits if "bridge" in k])
     other = f"http://localhost:{server.server_port}/other"
-    do(app, "page", f"location.href = '{other}'", 3)
+    # With Chromium, a jump that nobody clicked is taken for a sign-in and stays in the app.
+    do(app, "click" if CHROMIUM else "page", f"location.href = '{other}'", 3)
     check("leaving the mail site opens the default browser", output.count(f"OUTSIDE {other}") == 1, output[-4:])
     check("the mailbox goes back to its own page", ask(app, "page", "location.pathname") == "/bridge")
     do(app, "page", "(window.open('/draft', '', 'width=500,height=400'), 1)", 3)
     check("a pop-up shows its domain in the title", "POPUP 127.0.0.1 — Draft" in output, output[-4:])
     shot("popup")
     stop(app)
+    if CHROMIUM:
+        for number in range(1, 5):
+            site = f"http://127.0.0.{number + 1}:{server.server_port}/other"
+            app = start(a) if number == 1 else app
+            do(app, "click", f"location.href = '{site}'", 2)
+            check(f"the mailbox stays in place when a link leaves it ({number})", output.count(f"OUTSIDE {site}") == 1 and ask(app, "page", "location.pathname") == "/bridge", output[-4:])
+        do(app, "click", f"location.href = '{other}'", 2)
+        do(app, "click", f"location.href = '{other}'", 3)
+        check("the same link again is let through, in case it is a sign-in", ask(app, "page", "location.pathname") == "/other", output[-4:])
+        stop(app)
+        app = start(a)
+        do(app, "page", f"location.href = '{other}'", 3)
+        check("so is a jump by the mailbox itself", ask(app, "page", "location.pathname") == "/other", output[-4:])
+        stop(app)
     app = start(a)
     do(app, "page", "(window.open('/done', '', 'width=500,height=400'), 1)", 1)
     opened = until(lambda: "POPUP 127.0.0.1 — Done" in output, 5)
