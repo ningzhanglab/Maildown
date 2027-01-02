@@ -16,9 +16,12 @@ use uuid::Uuid;
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
     Win32::{
-        Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, WPARAM},
+        Foundation::{COLORREF, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, RECT, WPARAM},
         Globalization::GetUserDefaultUILanguage,
-        Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
+        Graphics::{
+            Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
+            Gdi::{CombineRgn, CreateRectRgn, CreateRectRgnIndirect, DeleteObject, EnumDisplayMonitors, GetWindowRgnBox, HDC, HMONITOR, HRGN, NULLREGION, RGN_AND, RGN_DIFF, RGN_ERROR, RGN_OR},
+        },
         System::{
             StationsAndDesktops::{CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop},
             SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX},
@@ -30,11 +33,11 @@ use windows::{
             WindowsAndMessaging::*,
         },
     },
-    core::{BOOL, HSTRING, Interface, PCWSTR, PWSTR, w},
+    core::{BOOL, HSTRING, Interface, PWSTR, w},
 };
 use wry::{WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
-use crate::{LOGIN_GRACE, Msg, open_outside, sites::{host, may_reach_device}};
+use crate::{LOGIN_GRACE, Msg, sites::{host, may_reach_device}};
 
 /// 界面的网址。WebView2 不认自定义协议，wry 用这个只存在于本软件里的域名代替。
 pub const UI: &str = "https://shelf.localhost/";
@@ -43,7 +46,7 @@ const ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,SpareRendererForSiteP
 /// 连接本机（127.0.0.1）上的程序。绑定库还没有收录这个值，见 WebView2 的 CoreWebView2PermissionKind.LoopbackNetwork。
 const LOOPBACK_NETWORK: COREWEBVIEW2_PERMISSION_KIND = COREWEBVIEW2_PERMISSION_KIND(15);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-const MUTEX: PCWSTR = w!("Local\\Maildown-2c1f8a");
+const MUTEX: &str = "Local\\Maildown-2c1f8a";
 
 type LoginSeen = Rc<Cell<Option<Instant>>>;
 
@@ -61,6 +64,7 @@ pub fn data_dir() -> PathBuf {
 }
 
 /// 一个邮箱的登录数据。所有邮箱共用一套浏览器进程，但各有一份独立的资料。
+/// 量过内存：打开两个测试网页时约 210 MB；每个邮箱各开一套浏览器则约 430 MB。
 pub fn profile_name(id: Uuid) -> String { id.simple().to_string() }
 pub fn engine_dir(dir: &Path) -> PathBuf { dir.join("WebView2") }
 pub fn profile_dir(dir: &Path, id: Uuid) -> PathBuf { engine_dir(dir).join("EBWebView").join(profile_name(id)) }
@@ -244,13 +248,74 @@ fn shortcut(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<String> {
 
 fn handle(window: &Window) -> HWND { HWND(window.hwnd() as _) }
 
-/// 窗口没有最小化，不在别的虚拟桌面上，也没有锁屏。
+/// 在别的虚拟桌面上，或被系统藏了起来。
+fn cloaked(window: HWND) -> bool {
+    let mut cloaked = 0u32;
+    let _ = unsafe { DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size_of::<u32>() as u32) };
+    cloaked != 0
+}
+
+/// 窗口看得见的边框，不含四周透明的拖动区。
+fn frame(window: HWND) -> Option<RECT> {
+    let mut frame = RECT::default();
+    unsafe { DwmGetWindowAttribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, (&raw mut frame).cast(), size_of::<RECT>() as u32) }.ok().map(|_| frame)
+}
+
+/// 一块屏幕区域，用完自动释放。
+struct Area(HRGN);
+impl Area {
+    fn new(r: &RECT) -> Self { Self(unsafe { CreateRectRgnIndirect(r) }) }
+    fn none() -> Self { Self(unsafe { CreateRectRgn(0, 0, 0, 0) }) }
+}
+impl Drop for Area {
+    fn drop(&mut self) { let _ = unsafe { DeleteObject(self.0.into()) }; }
+}
+
+/// 这个窗口会不会把后面完全挡住。透明的、形状特别的和悬浮小工具都不算：拿不准时当作没挡住。
+fn opaque(window: HWND) -> bool {
+    unsafe {
+        if !IsWindowVisible(window).as_bool() || IsIconic(window).as_bool() || cloaked(window) { return false }
+        let style = WINDOW_EX_STYLE(GetWindowLongW(window, GWL_EXSTYLE) as u32);
+        if style.contains(WS_EX_TRANSPARENT) || style.contains(WS_EX_TOOLWINDOW) { return false }
+        if style.contains(WS_EX_LAYERED) {
+            let (mut alpha, mut flags) = (0, LAYERED_WINDOW_ATTRIBUTES_FLAGS::default());
+            if GetLayeredWindowAttributes(window, None::<*mut COLORREF>, Some(&mut alpha), Some(&mut flags)).is_err() || flags != LWA_ALPHA || alpha != 255 { return false }
+        }
+        GetWindowRgnBox(window, &mut RECT::default()) == RGN_ERROR
+    }
+}
+
+/// 窗口在屏幕内的部分，被前面的窗口完全挡住。
+fn covered(window: HWND) -> bool {
+    unsafe extern "system" fn add(_: HMONITOR, _: HDC, screen: *mut RECT, all: LPARAM) -> BOOL {
+        unsafe {
+            let all = HRGN(all.0 as _);
+            CombineRgn(Some(all), Some(all), Some(Area::new(&*screen).0), RGN_OR);
+        }
+        true.into()
+    }
+    let Some(own) = frame(window) else { return false };
+    let (left, screens) = (Area::new(&own), Area::none());
+    unsafe {
+        if !EnumDisplayMonitors(None, None, Some(add), LPARAM(screens.0.0 as _)).as_bool() { return false }
+        if CombineRgn(Some(left.0), Some(left.0), Some(screens.0), RGN_AND) == NULLREGION { return true }
+        // 从后往前，逐个减去前面的窗口。
+        let mut above = window;
+        while let Ok(next) = GetWindow(above, GW_HWNDPREV) {
+            above = next;
+            if !opaque(above) { continue }
+            let Some(r) = frame(above) else { continue };
+            if CombineRgn(Some(left.0), Some(left.0), Some(Area::new(&r).0), RGN_DIFF) == NULLREGION { return true }
+        }
+    }
+    false
+}
+
+/// 窗口没有最小化，不在别的虚拟桌面上，没有被别的窗口完全挡住，也没有锁屏。
 pub fn visible(window: &Window) -> bool {
     let window = handle(window);
     unsafe {
-        let mut cloaked = 0u32;
-        let _ = DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size_of::<u32>() as u32);
-        if IsIconic(window).as_bool() || cloaked != 0 { return false }
+        if IsIconic(window).as_bool() || cloaked(window) || covered(window) { return false }
         // 锁屏时打不开当前桌面。
         match OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS) {
             Ok(desktop) => { let _ = CloseDesktop(desktop); true }
@@ -299,8 +364,12 @@ pub fn confirm_leaving(window: &Window, zh: bool) -> bool {
 /// 已经开着一个时，把它的窗口叫到前面。两个一起开会互相覆盖设置。
 pub fn already_running() -> bool {
     unsafe {
+        let name = MUTEX.to_owned();
+        // 测试时按资料夹区分，几组测试才能同时跑。
+        #[cfg(debug_assertions)]
+        let name = name + &data_dir().display().to_string().replace('\\', "/");
         // 不关闭它：到软件退出时才放手。
-        if CreateMutexW(None, false, MUTEX).is_err() || GetLastError() != ERROR_ALREADY_EXISTS { return false }
+        if CreateMutexW(None, false, &HSTRING::from(name)).is_err() || GetLastError() != ERROR_ALREADY_EXISTS { return false }
         if let Ok(window) = FindWindowW(None, w!("Maildown")) {
             if IsIconic(window).as_bool() { let _ = ShowWindow(window, SW_RESTORE); }
             let _ = SetForegroundWindow(window);

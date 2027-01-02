@@ -64,7 +64,9 @@ impl Popups {
             #[cfg(windows)]
             let from_sign_in = {
                 let opener = crate::win::address(&features.opener.webview);
-                !host(&opener).is_empty() && place(&opener, &home) != Place::Mail && (url.is_empty() || url == "about:blank" || url.starts_with("https:"))
+                !host(&opener).is_empty() && place(&opener, &home) != Place::Mail && (url.is_empty() || url == "about:blank" || url.starts_with("https:")
+                    // 测试用的登录页在本机，没有 https。
+                    || cfg!(debug_assertions) && url.starts_with("http://localhost:"))
             };
             #[cfg(not(windows))]
             let from_sign_in = false;

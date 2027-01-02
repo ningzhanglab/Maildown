@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 """End-to-end check of the debug app on Windows, against a local fake mailbox.
 
-    cargo build && python tests/windows.py
+    cargo build && python tests/windows.py            # everything
+    cargo build && python tests/windows.py links      # only the named groups, one after another
 
-Nothing here uses a real mailbox. Settings go to a temporary folder. Screenshots need Pillow.
-It presses keys and saves one small file to Downloads, so leave the PC alone while it runs.
+Nothing here uses a real mailbox. Settings go to a temporary folder. Screenshots need Pillow and
+show only the app's own windows. It presses keys and saves one small file to Downloads, so leave
+the PC alone while it runs.
 """
 import ctypes
 import http.server
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,6 +21,7 @@ import threading
 import time
 import traceback
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +45,8 @@ PAGES = {
 }
 hits, output, failures = {}, [], []
 user32 = ctypes.windll.user32
+# Real pixels, like the app, so that screenshots are cut in the right place.
+user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
 
 
 def check(name, passed, detail=""):
@@ -85,10 +91,12 @@ class Site(http.server.BaseHTTPRequestHandler):
 
 
 ATTACHMENT = f"maildown-test-{uuid.uuid4().hex[:8]}.txt"
-server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), Site)
-server.handle_error = lambda *_: None
+# Only addresses of this PC itself, so that the firewall has nothing to ask.
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
 PORT = server.server_port
-threading.Thread(target=server.serve_forever, daemon=True).start()
+for one in (server, http.server.ThreadingHTTPServer(("127.0.0.2", PORT), Site)):
+    one.handle_error = lambda *_: None
+    threading.Thread(target=one.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{PORT}"
 
 
@@ -109,12 +117,16 @@ def until(test, wait=15):
     return bool(test())
 
 
+started = []
+
+
 def start(*items, **env):
     if items:
         (DATA / "mailboxes.json").write_text(json.dumps(dict(items=items, selected=items[0]["id"], pendingDelete=[], lang="en")), encoding="utf-8")
     output.clear()
     app = subprocess.Popen([APP], env={**os.environ, "LOCALAPPDATA": str(LOCAL), **env},
                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=sys.stderr, text=True, encoding="utf-8")
+    started.append(app)
     threading.Thread(target=lambda: output.extend(line.strip() for line in app.stdout), daemon=True).start()
     if not until(lambda: ask(app, "ui", "document.querySelectorAll('.box').length") is not None, 60):
         print("The interface never answered", app.poll(), output[-5:], flush=True)
@@ -148,8 +160,18 @@ def press(app, text):
     return ask(app, "ui", f"(() => {{ const b = [...document.querySelectorAll('button')].find((b) => b.textContent === {json.dumps(text)}); b?.click(); return Boolean(b) }})()")
 
 
-def keys(*codes):
-    """Press keys together, like a person would."""
+def in_front(app):
+    pid = ctypes.c_ulong()
+    user32.GetWindowThreadProcessId(ctypes.c_void_p(user32.GetForegroundWindow()), ctypes.byref(pid))
+    return pid.value == app.pid
+
+
+def keys(app, *codes):
+    """Press keys together, like a person would. Never into another program."""
+    if not in_front(app):
+        user32.SetForegroundWindow(window(app))
+        if not until(lambda: in_front(app), 3):
+            raise RuntimeError("Another program is in front, so no keys were pressed. Leave the PC alone and run this again.")
     for code in codes:
         user32.keybd_event(code, 0, 0, 0)
     for code in reversed(codes):
@@ -157,10 +179,51 @@ def keys(*codes):
     time.sleep(1.5)
 
 
-def shot(name):
+def raise_(app, at):
+    """Put the app in front of everything else, at this place, without giving it the keyboard."""
+    NOSIZE, NOACTIVATE, TOPMOST = 1, 16, ctypes.c_void_p(-1)
+    for handle in reversed(windows(app)):
+        user32.SetWindowPos(handle, TOPMOST, *at, 0, 0, NOSIZE | NOACTIVATE)
+    time.sleep(.5)
+
+
+def picture(handle, width, height):
+    """What one window shows, drawn by the window itself."""
+    from PIL import Image
+    gdi, p = ctypes.windll.gdi32, ctypes.c_void_p
+    for call in (user32.GetDC, gdi.CreateCompatibleDC, gdi.CreateCompatibleBitmap, gdi.SelectObject):
+        call.restype = p
+    screen = p(user32.GetDC(None))
+    memory = p(gdi.CreateCompatibleDC(screen))
+    bitmap = p(gdi.CreateCompatibleBitmap(screen, width, height))
+    before = p(gdi.SelectObject(memory, bitmap))
+    user32.PrintWindow(handle, memory, 2)  # 2: with what the graphics card draws
+    gdi.SelectObject(memory, before)
+    header = (ctypes.c_int32 * 10)(40, width, -height, 1 | 32 << 16)
+    data = ctypes.create_string_buffer(width * height * 4)
+    gdi.GetDIBits(memory, bitmap, 0, height, data, header, 0)
+    gdi.DeleteObject(bitmap)
+    gdi.DeleteDC(memory)
+    user32.ReleaseDC(None, screen)
+    return Image.frombuffer("RGB", (width, height), data, "raw", "BGRX", 0, 1)
+
+
+def shot(app, name):
+    """A picture of the app's own windows, whatever lies over them. Nothing else of the desktop is in it."""
     try:
-        from PIL import ImageGrab
-        ImageGrab.grab(all_screens=True).save(SHOTS / f"{name}.png")
+        from PIL import Image
+        parts = []
+        for handle in reversed(windows(app)):
+            title, box = ctypes.create_unicode_buffer(100), (ctypes.c_long * 4)()
+            user32.GetWindowTextW(handle, title, 100)
+            user32.GetWindowRect(handle, box)
+            if (title.value or kind_of(handle) == MENU) and box[2] - box[0] > 1:
+                parts.append((box[0], box[1], picture(handle, box[2] - box[0], box[3] - box[1])))
+        left, top = min(x for x, _, _ in parts), min(y for _, y, _ in parts)
+        whole = Image.new("RGB", (max(x + i.width for x, _, i in parts) - left, max(y + i.height for _, y, i in parts) - top), "gray")
+        for x, y, image in parts:
+            whole.paste(image, (x - left, y - top))
+        whole.save(SHOTS / f"{name}.png")
     except Exception as error:
         print("No screenshot:", error, flush=True)
 
@@ -192,20 +255,37 @@ def close_window(app):
     user32.PostMessageW(window(app), 0x10, 0, 0)
 
 
-def window(app):
+def windows(app):
+    """All visible windows of the app, with its menus and questions."""
     found = []
     kind = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
 
     def each(handle, _):
         pid = ctypes.c_ulong()
         user32.GetWindowThreadProcessId(ctypes.c_void_p(handle), ctypes.byref(pid))
-        title = ctypes.create_unicode_buffer(100)
-        user32.GetWindowTextW(ctypes.c_void_p(handle), title, 100)
-        if pid.value == app.pid and title.value == "Maildown" and user32.IsWindowVisible(ctypes.c_void_p(handle)):
-            found.append(handle)
+        if pid.value == app.pid and user32.IsWindowVisible(ctypes.c_void_p(handle)):
+            found.append(ctypes.c_void_p(handle))
         return True
     user32.EnumWindows(kind(each), 0)
-    return ctypes.c_void_p(found[0]) if found else None
+    return found
+
+
+QUESTION, MENU = "#32770", "#32768"
+
+
+def kind_of(handle):
+    name = ctypes.create_unicode_buffer(50)
+    user32.GetClassNameW(handle, name, 50)
+    return name.value
+
+
+def window(app):
+    for handle in windows(app):
+        title = ctypes.create_unicode_buffer(100)
+        user32.GetWindowTextW(handle, title, 100)
+        if title.value == "Maildown" and kind_of(handle) != QUESTION:
+            return handle
+    return None
 
 
 def sign_ins():
@@ -216,7 +296,7 @@ def sign_ins():
     check("mailboxes do not share sign-ins", hits["/b"][0] == "" and hits["/b"][-1] == "who=b", hits.get("/b"))
     check("pages are told the real browser version", "Chrome/" in hits["agent"][-1] and "Edg/" in hits["agent"][-1], hits["agent"][-1])
     check("the list is drawn", ask(app, "ui", "document.querySelectorAll('#list .box').length") == 2)
-    shot("sidebar")
+    shot(app, "sidebar")
     profiles = [p.name for p in (DATA / "WebView2/EBWebView").iterdir() if p.is_dir() and b["id"].replace("-", "") in p.name.lower()]
     check("each mailbox has its own folder", len(profiles) == 1, sorted(p.name for p in (DATA / "WebView2/EBWebView").iterdir()))
     second = subprocess.run([APP], env={**os.environ, "LOCALAPPDATA": str(LOCAL)}, stdin=subprocess.DEVNULL, timeout=20)
@@ -253,7 +333,7 @@ def links():
     check("links to new windows open in the default browser", output.count("OUTSIDE https://example.com/x") == 1 and ask(app, "windows", "") == 1, output[-4:])
     do(app, "page", "(window.open('/draft', '', 'width=500,height=400'), 1)", 3)
     check("a pop-up shows its domain in the title", "POPUP 127.0.0.1 — Draft" in output, output[-4:])
-    shot("popup")
+    shot(app, "popup")
     stop(app)
     app = start(a)
     do(app, "page", "(window.open('/done', '', 'width=500,height=400'), 1)", 1)
@@ -265,8 +345,8 @@ def links():
 def signing_in():
     d, through, asks = mailbox("/sign-in"), mailbox("/through"), mailbox("/ask")
     app = start(d, through, asks)
-    check("a school sign-in page stays in the app", ask(app, "page", "location.pathname") == "/school" and not any("/school" in line for line in output), output)
-    shot("school")
+    check("a school sign-in page stays in the app", ask(app, "page", "location.pathname") == "/school" and not any(line.startswith("OUTSIDE") for line in output), output)
+    shot(app, "school")
     do(app, "page", "(window.open('/second-step', '', 'width=500,height=400'), 1)", 3)
     check("so does a window it opens", "POPUP localhost — Inbox" in output and "/second-step" in hits, output[-4:])
     do(app, "select", through["id"], 4)
@@ -291,13 +371,15 @@ def failing():
     check("a page that can't connect is reported", until(lambda: f"FAIL {broken['id']} offline" in output, 10), output[-3:])
     time.sleep(1)
     check("the app shows its own message", ask(app, "ui", "document.querySelector('#panel h1')?.textContent") == "The page didn’t open")
-    shot("offline")
+    shot(app, "offline")
     stop(app)
 
 
 def sleeping():
     a, draft, new, search = mailbox("/a"), mailbox("/draft"), mailbox("/new"), mailbox("/search")
     app = start(a, draft, new, search, MAILDOWN_MINUTE="3")
+    # Other tests have windows too. One that covers this would send it to sleep.
+    raise_(app, (0, 0))
     for m in (draft, new, search):
         do(app, "select", m["id"], 3)
     check("mailboxes you switch away from go to sleep", until(lambda: slept(a) == 1), output[-4:])
@@ -308,13 +390,26 @@ def sleeping():
     do(app, "select", a["id"], 3)
     check("it wakes up signed in", len(hits["/a"]) == visits + 1 and hits["/a"][-1] == "who=a", hits["/a"][-2:])
     check("words in a search box do not keep one awake", until(lambda: slept(search) == 1, 25), output[-4:])
-    do(app, "occlude", True, 0)
-    check("the current one sleeps when out of sight for long", until(lambda: slept(a) == 2, 45), output[-4:])
-    do(app, "occlude", False, 0)
-    check("it is back when the window shows", until(lambda: len(hits["/a"]) == visits + 2, 10), len(hits["/a"]))
     stop(app)
+
+
+def away():
+    a = mailbox("/a")
+    app = start(a, MAILDOWN_MINUTE="1")
+    raise_(app, (40, 40))
     visits = len(hits["/a"])
+    do(app, "occlude", True, 0)
+    check("the current one sleeps when out of sight for long", until(lambda: slept(a) == 1, 25), output[-4:])
+    do(app, "occlude", False, 0)
+    check("it is back when the window shows", until(lambda: len(hits["/a"]) == visits + 1, 10), (visits, len(hits["/a"])))
+    stop(app)
+
+
+def refreshing():
+    a = mailbox("/a")
+    visits = 0
     app = start(a, MAILDOWN_MINUTE="0.1")
+    raise_(app, (80, 80))
     first = pages()
     do(app, "unused", wait=0)
     check("one left open for long is opened afresh", until(lambda: f"REFRESH {a['id']}" in output and len(hits["/a"]) >= visits + 2, 20), output[-3:])
@@ -324,19 +419,7 @@ def sleeping():
 
 def dialog(app):
     """The question shown before quitting."""
-    found = []
-    kind = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
-
-    def each(handle, _):
-        pid = ctypes.c_ulong()
-        user32.GetWindowThreadProcessId(ctypes.c_void_p(handle), ctypes.byref(pid))
-        name = ctypes.create_unicode_buffer(50)
-        user32.GetClassNameW(ctypes.c_void_p(handle), name, 50)
-        if pid.value == app.pid and name.value == "#32770" and user32.IsWindowVisible(ctypes.c_void_p(handle)):
-            found.append(ctypes.c_void_p(handle))
-        return True
-    user32.EnumWindows(kind(each), 0)
-    return found[0] if found else None
+    return next((handle for handle in windows(app) if kind_of(handle) == QUESTION), None)
 
 
 def leaving():
@@ -345,7 +428,7 @@ def leaving():
     main = window(app)
     user32.PostMessageW(main, 0x10, 0, 0)
     check("closing with a draft asks first", until(lambda: dialog(app), 8) and app.poll() is None, app.poll())
-    shot("leaving")
+    shot(app, "leaving")
     default = user32.SendMessageW(dialog(app), 0x400, 0, 0) & 0xFFFF
     check("the default is to stay", default == IDNO, default)
     user32.PostMessageW(dialog(app), 0x111, IDNO, 0)
@@ -380,23 +463,56 @@ def habits():
     app = start(a, b)
     user32.SetForegroundWindow(window(app))
     do(app, "enter")
-    keys(0x11, ord("2"))
+    keys(app, 0x11, ord("2"))
     check("Ctrl + 2 opens the second mailbox from inside a page", config()["selected"] == b["id"], config()["selected"])
-    keys(0x11, 0xDC)
+    keys(app, 0x11, 0xDC)
     check("Ctrl + \\ folds the sidebar", config()["collapsed"])
-    shot("collapsed")
-    keys(0x11, 0xDC)
-    threading.Timer(2, lambda: (shot("menu"), keys(0x1B))).start()
-    do(app, "menu", [10, 40], 5)
-    check("the menu opens and closes", ask(app, "ui", "1 + 1") == 2)
+    shot(app, "collapsed")
+    keys(app, 0x11, 0xDC)
+    menu = lambda: any(kind_of(handle) == MENU for handle in windows(app))
+    do(app, "menu", [10, 40], 1)
+    opened = until(menu, 5)
+    shot(app, "menu")
+    keys(app, 0x1B)
+    check("the menu opens and closes", opened and until(lambda: not menu(), 5) and ask(app, "ui", "1 + 1") == 2, opened)
     do(app, "ui", "openForm()", 2)
-    shot("add")
+    shot(app, "add")
     do(app, "cover", False)
     folder = Path.home() / "Downloads"
     do(app, "page", "location.href = '/attachment'", 3)
     check("attachments land in Downloads", until(lambda: (folder / ATTACHMENT).exists(), 10), output[-3:])
     check("the app says so", ask(app, "ui", "document.getElementById('note').textContent") == f"Saved to Downloads: {ATTACHMENT}")
     (folder / ATTACHMENT).unlink(missing_ok=True)
+    stop(app)
+
+
+def cover(app, part=1):
+    """Another program's window in front of this much of the app's width."""
+    box = (ctypes.c_long * 4)()
+    user32.GetWindowRect(window(app), box)
+    # A little larger, because its own edges are see-through.
+    size = f"{int((box[2] - box[0]) * part) + 40}x{box[3] - box[1] + 40}+{box[0] - 20}+{box[1] - 20}"
+    script = ("import ctypes, tkinter as tk; ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)); w = tk.Tk(); w.configure(bg='gray');"
+              f"w.geometry('{size}'); w.attributes('-topmost', True); w.mainloop()")
+    other = subprocess.Popen([sys.executable, "-c", script])
+    started.append(other)
+    time.sleep(2)
+    return other
+
+
+def covering():
+    a = mailbox("/a")
+    app = start(a, MAILDOWN_MINUTE="0.5")
+    raise_(app, (160, 160))
+    visits = len(hits["/a"])
+    other = cover(app, .5)
+    time.sleep(8)
+    check("a window in front of part of it changes nothing", slept(a) == 0, output[-4:])
+    other.kill()
+    other = cover(app)
+    check("the current one sleeps when other windows cover it", until(lambda: slept(a) == 1, 20), output[-4:])
+    other.kill()
+    check("it is back when they are gone", until(lambda: len(hits["/a"]) == visits + 1, 10), (visits, len(hits["/a"])))
     stop(app)
 
 
@@ -409,28 +525,37 @@ def updates():
     stop(app)
 
 
-def memory():
-    """Compares one shared browser with one browser per mailbox. Not a check."""
-    boxes = [mailbox(f"/m{n}") for n in range(3)]
-    for folders in ("", "1"):
-        app = start(*boxes, **({"MAILDOWN_FOLDERS": folders} if folders else {}))
-        for n, m in enumerate(boxes, 1):
-            do(app, "select", m["id"], 6)
-            found = engines()
-            kinds = {k: sum(kind == k for _, kind, _ in found) for k in sorted({kind for _, kind, _ in found})}
-            print(f"::notice title=Memory {'folders' if folders else 'profiles'}::{n} awake: {sum(mb for *_, mb in found)} MB, {len(found)} processes {kinds}", flush=True)
-        stop(app)
+# These can run side by side: each has its own folder, server and app.
+APART = ("sign_ins", "links failing", "signing_in updates", "sleeping", "refreshing away", "leaving recovering", "covering")
+# This one presses keys, so no other window may take the keyboard meanwhile.
+ALONE = "habits"
 
 
-groups = (sign_ins, links, signing_in, failing, sleeping, leaving, recovering, habits, updates)
-if "memory" in sys.argv:
-    groups = (memory,)
-for group in groups:
-    try:
-        group()
-    except Exception:
-        check(f"{group.__name__} ran to the end", False, traceback.format_exc())
-    subprocess.run(["taskkill", "/F", "/IM", "maildown.exe"], capture_output=True)
-    time.sleep(1)
+def part(names):
+    """Runs some groups in a process of their own. Returns what failed."""
+    begun = time.time()
+    run = subprocess.run([sys.executable, __file__, *names.split()], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                         env={**os.environ, "PYTHONUTF8": "1"})
+    print(f"---- {names} ({time.time() - begun:.0f} s)\n{run.stdout.strip()}", flush=True)
+    return [names] if run.returncode else []
+
+
+if len(sys.argv) > 1:
+    for name in sys.argv[1:]:
+        try:
+            globals()[name]()
+        except Exception:
+            check(f"{name} ran to the end", False, traceback.format_exc())
+        for one in started:
+            if one.poll() is None:
+                one.kill()
+        time.sleep(1)
+else:
+    # Two at a time on GitHub's small machines, more on a bigger one.
+    with ThreadPoolExecutor(max(1, min(len(APART), (os.cpu_count() or 2) // 2))) as pool:
+        for failed in pool.map(part, APART):
+            failures += failed
+    failures += part(ALONE)
+shutil.rmtree(LOCAL, ignore_errors=True)
 print(f"{len(failures)} failed: {failures}")
 sys.exit(1 if failures else 0)

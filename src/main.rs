@@ -30,12 +30,14 @@ use storage::Storage;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tao::{
-    dpi::{LogicalPosition, LogicalSize},
+    dpi::LogicalSize,
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     window::{Theme, Window, WindowBuilder, WindowId},
 };
 use uuid::Uuid;
+#[cfg(not(windows))]
+use tao::dpi::LogicalPosition;
 #[cfg(not(any(feature = "chromium", windows)))]
 use wry::{PageLoadEvent, PermissionResponse};
 use wry::{NewWindowResponse, Rect, WebView, WebViewBuilder, http::Response};
@@ -542,6 +544,7 @@ impl App {
                     #[cfg(windows)]
                     "/" => return Response::builder().header("Content-Type", "text/html; charset=utf-8").header("Content-Security-Policy", POLICY)
                         .body(include_str!("../ui/index.html").replace("<body>", "<body class=\"windows\">").into_bytes().into()).unwrap(),
+                    #[cfg(not(windows))]
                     "/" => ("text/html", include_bytes!("../ui/index.html")),
                     "/app.js" => ("text/javascript", include_bytes!("../ui/app.js")),
                     "/style.css" => ("text/css", include_bytes!("../ui/style.css")),
@@ -871,6 +874,7 @@ impl App {
     }
 
     /// 窗口关闭后留在后台，正在看的邮箱也可以休眠。
+    #[cfg_attr(windows, allow(dead_code))]
     fn hide(&mut self) {
         self.hidden = true;
         self.window.set_visible(false);
@@ -1694,6 +1698,7 @@ fn main() {
             // 焦点进了网页，窗口也会以为失去了焦点。Windows 由定时检查来判断。
             #[cfg(windows)]
             Event::WindowEvent { event: WindowEvent::Focused(false), .. } => {}
+            #[cfg(not(windows))]
             Event::WindowEvent { window_id, event: WindowEvent::Focused(false), .. } if window_id == app.window.id() => app.unused = Some(Instant::now()),
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.layout(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
