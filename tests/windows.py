@@ -586,7 +586,7 @@ def matching():
 
 def darkness():
     plain = mailbox("/a")
-    app = start(plain, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--force-dark-mode")
+    app = start(plain, MAILDOWN_DARK="1")
     colour = lambda: ask(app, "ui", "getComputedStyle(document.querySelector('#top')).backgroundColor")
     check("the interface is dark", ask(app, "ui", "matchMedia('(prefers-color-scheme:dark)').matches"))
     check("the title bar is white over a white page all the same", until(lambda: colour() == "rgb(255, 255, 255)", 10), colour())

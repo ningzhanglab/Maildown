@@ -49,7 +49,7 @@ This adds an exception for Maildown only. Leave your Mac’s security protection
 
 ## Windows version (trial)
 
-For **64-bit Windows 10 and Windows 11**. Mail pages are shown by the WebView2 that comes with Windows, so the download is small and the engine is updated with Windows. It will be on the [Releases](https://github.com/ningzhanglab/Maildown/releases) page from the first version after 2.12.0.
+For **64-bit Windows 10 and Windows 11**. Mail pages are shown by the WebView2 that comes with Windows, so the download is small and the engine is updated with Windows. Get it from the [Releases](https://github.com/ningzhanglab/Maildown/releases) page.
 
 1. Download `Maildown-Windows-<version>.zip`, right-click it and choose **Extract All**.
 2. Put the extracted **Maildown** folder where you like and double-click **Maildown.exe** inside.

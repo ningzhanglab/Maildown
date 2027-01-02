@@ -49,7 +49,7 @@ Maildown 尚未经过 Apple 公证。请先双击打开一次。如果被拦截�
 
 ## Windows 版（试用）
 
-适用于 **64 位的 Windows 10 和 Windows 11**。网页由系统自带的 WebView2 显示，所以安装包很小，内核随 Windows 更新。从 2.12.0 之后的第一个版本起，可以在[发布页](https://github.com/ningzhanglab/Maildown/releases)下载。
+适用于 **64 位的 Windows 10 和 Windows 11**。网页由系统自带的 WebView2 显示，所以安装包很小，内核随 Windows 更新。在[发布页](https://github.com/ningzhanglab/Maildown/releases)下载。
 
 1. 下载 `Maildown-Windows-<版本号>.zip`，右键点它，选 **全部解压缩**。
 2. 把解压出来的 **Maildown** 文件夹放到你想放的地方，双击里面的 **Maildown.exe**。

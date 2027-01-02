@@ -78,7 +78,14 @@ pub trait Common: Sized {
     fn common(self) -> Self;
 }
 impl Common for WebViewBuilder<'_> {
-    fn common(self) -> Self { self.with_additional_browser_args(ARGS).with_https_scheme(true) }
+    fn common(self) -> Self {
+        // 测试深色外观用，正式版没有。
+        #[cfg(debug_assertions)]
+        let this = if std::env::var_os("MAILDOWN_DARK").is_some() { self.with_theme(wry::Theme::Dark) } else { self };
+        #[cfg(not(debug_assertions))]
+        let this = self;
+        this.with_additional_browser_args(ARGS).with_https_scheme(true)
+    }
 }
 
 pub fn data_dir() -> PathBuf {

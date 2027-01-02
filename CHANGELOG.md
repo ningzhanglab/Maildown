@@ -14,6 +14,8 @@ Only a maintainer decides when to make a release; until then, entries stay under
 
 ## Unreleased
 
+## [2.13.0] - 2027-01-02
+
 ### Added
 - A trial version for 64-bit Windows 10 and 11, shown with the WebView2 that comes with Windows ([#11](https://github.com/ningzhanglab/Maildown/pull/11)).
 
