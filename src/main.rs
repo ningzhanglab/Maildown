@@ -67,10 +67,16 @@ const HANDOFF_GAP: Duration = Duration::from_secs(30);
 // 休眠规则。平时只有正在看的邮箱醒着，别的一切走就休眠。
 /// 窗口关闭后的全部邮箱；登录被拒绝和没打开的页面。
 const SOON: Duration = Duration::from_secs(60);
-/// 关掉窗口、改用别的软件多久后，整个退出。
+/// 关掉窗口、改用别的软件多久后，进入待机：关掉 Chromium，只留程序坞图标。
 #[cfg(feature = "chromium")]
-const QUIT: Duration = Duration::from_secs(10 * 60);
-/// 自动退出后，多久内再打开可以回到原来的页面（秒）。隔了一夜就从收件箱开始。
+const STANDBY: Duration = Duration::from_secs(3 * 60);
+/// 关掉窗口后一直没碰别的软件，多半是人离开了，等久一点再待机。
+#[cfg(feature = "chromium")]
+const STANDBY_ANYWAY: Duration = Duration::from_secs(10 * 60);
+/// 重新启动自己时用它说明是要待机。
+#[cfg(feature = "chromium")]
+const STANDBY_FLAG: &str = "MAILDOWN_STANDBY";
+/// 待机或退出后，多久内再打开可以回到原来的页面（秒）。隔了一夜就从收件箱开始。
 #[cfg(feature = "chromium")]
 const KEEP_PLACE: u64 = 12 * 60 * 60;
 /// 刚切走的那一个稍等一下，点错了马上切回来时不必重新载入。
@@ -132,7 +138,7 @@ struct Config {
     /// 上次查到结果的时间（1970 年以来的秒数），以及当时的最新版本。
     checked: u64,
     latest: String,
-    /// 自动退出时正在看的邮箱、页面和时间，下次打开时用。只有 Chromium 版用到。
+    /// 待机前正在看的邮箱、页面和时间，下次打开时用。只有 Chromium 版用到。
     #[serde(skip_serializing_if = "Option::is_none")]
     last: Option<(Uuid, String, u64)>,
 }
@@ -310,6 +316,12 @@ struct App {
     /// 关掉窗口后，从何时起在用别的软件。
     #[cfg(feature = "chromium")]
     elsewhere: Option<Instant>,
+    /// 待机时是空的，打开邮箱时才启动。
+    #[cfg(feature = "chromium")]
+    chromium: Option<chromium::Chromium>,
+    /// 正在退出，为的是重新启动成待机。
+    #[cfg(feature = "chromium")]
+    resting: bool,
     /// 从什么时候起没在用这个软件（焦点在别的软件上）。
     unused: Option<Instant>,
     /// 正在看的邮箱已休眠，要尽快发现窗口重新可见。
@@ -644,6 +656,12 @@ impl App {
     #[cfg(feature = "chromium")]
     fn open_view(&mut self, item: &Mailbox) -> wry::Result<()> {
         let id = item.id;
+        if self.chromium.is_none() {
+            match chromium::Chromium::start(&self.dir) {
+                Ok(engine) => self.chromium = Some(engine),
+                Err(e) => return Err(wry::Error::Io(std::io::Error::other(e))),
+            }
+        }
         let bounds = self.page_bounds(id);
         let status = self.status.entry(id).or_default();
         status.opened = Some(Instant::now());
@@ -960,20 +978,29 @@ impl App {
         if idle != self.ui_low && let Some(ui) = &self.ui && ui.set_memory_usage_level(level(idle)).is_ok() { self.ui_low = idle }
     }
 
-    /// 窗口关了一阵，邮箱也都休眠了。Chromium 本身还占着不少内存，又不能单独关掉，所以整个退出。
-    /// 退得太快会像闪退，所以等你用了一阵别的软件再退；内存紧张时不等。
-    /// 有草稿、下载或弹窗的邮箱不会休眠，也就不会退出；设置页开着时也不退，免得填到一半的内容没了。
+    /// 窗口关了一阵，邮箱也都休眠了，可以待机。Chromium 本身还占着不少内存，又不能单独关掉，
+    /// 所以软件把自己重新启动一次，这次不开 Chromium，只留程序坞图标。内存紧张时不等。
+    /// 有草稿、下载或弹窗的邮箱不会休眠，也就不会待机；设置页开着时也不待机，免得填到一半的内容没了。
     #[cfg(feature = "chromium")]
     fn finished(&self) -> bool {
         let past = |since: Option<Instant>, limit| since.is_some_and(|t| t.elapsed() >= Self::scaled(limit));
-        self.hidden && !self.covered && self.views.is_empty() && (past(self.elsewhere, QUIT) || (past(self.away, SOON) && Self::pressed()))
+        self.chromium.is_some() && self.hidden && !self.covered && self.views.is_empty()
+            && (past(self.elsewhere, STANDBY) || past(self.away, STANDBY_ANYWAY) || (past(self.away, SOON) && Self::pressed()))
     }
 
-    /// 自动退出前，记下正在看的页面。
+    /// 待机前，记下正在看的页面。
     #[cfg(feature = "chromium")]
     fn keep_place(&mut self) {
         let page = self.config.selected.and_then(|id| Some((id, self.status.get(&id)?.resume.clone()?, updates::now())));
         self.config.last = page;
+        self.save();
+    }
+
+    /// 回到待机前的页面。只用一次，页面有问题时下次不会再卡住。
+    #[cfg(feature = "chromium")]
+    fn take_place(&mut self) {
+        let Some((id, url, at)) = self.config.last.take() else { return };
+        if self.config.selected == Some(id) && updates::now().saturating_sub(at) < KEEP_PLACE { self.status.entry(id).or_default().resume = Some(url) }
         self.save();
     }
 
@@ -989,6 +1016,8 @@ impl App {
     fn reveal(&mut self) -> Option<String> {
         (self.hidden, self.away) = (false, None);
         self.watch.store(false, Ordering::Relaxed);
+        #[cfg(feature = "chromium")]
+        self.take_place();
         if self.ui.is_none() && let Err(e) = self.open_ui() { eprintln!("界面：{e}"); return Some("viewFailed".into()) }
         self.window.set_visible(true);
         self.window.set_focus();
@@ -1715,12 +1744,20 @@ fn main() {
     let dir = dir.canonicalize().unwrap_or(dir);
     let (storage, config): (_, Config) = Storage::load(&dir);
 
-    let event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
+    #[cfg(not(feature = "chromium"))]
+    let standby = false;
+    #[cfg(feature = "chromium")]
+    let standby = std::env::var_os(STANDBY_FLAG).is_some();
+    #[cfg_attr(not(feature = "chromium"), allow(unused_mut))]
+    let mut event_loop = EventLoopBuilder::<Msg>::with_user_event().build();
+    // 待机时不能抢走你正在用的软件。
+    #[cfg(feature = "chromium")]
+    if standby { use tao::platform::macos::EventLoopExtMacOS; event_loop.set_activate_ignoring_other_apps(false) }
     let proxy = event_loop.create_proxy();
     let (w, h) = config.size.unwrap_or((1240.0, 800.0));
     let builder = WindowBuilder::new().with_title("Maildown")
         .with_inner_size(LogicalSize::new(w.max(760.0), h.max(480.0)))
-        .with_min_inner_size(LogicalSize::new(760.0, 480.0));
+        .with_min_inner_size(LogicalSize::new(760.0, 480.0)).with_visible(!standby);
     #[cfg(target_os = "macos")]
     let builder = {
         use tao::platform::macos::WindowBuilderExtMacOS;
@@ -1754,14 +1791,18 @@ fn main() {
     #[cfg(feature = "chromium")]
     mac::keep_position(&window);
     #[cfg(feature = "chromium")]
-    let mut engine = Some(chromium::Chromium::start(&dir).expect("无法启动 Chromium"));
+    let engine = (!standby).then(|| chromium::Chromium::start(&dir).expect("无法启动 Chromium"));
     let agent = user_agent();
     let popups = Popups::new((*event_loop).clone(), proxy.clone(), agent.clone());
     let mut app = App {
         window, proxy: proxy.clone(), ui: None, views: HashMap::new(), status: HashMap::new(), config, storage, opened: HashSet::new(), browser_open: false, next_check: 0, dir, agent, covered: false, notice: false,
-        system_zh: system_is_chinese(), popups, hidden: false, away: None, unused: None, watch: Arc::default(),
+        system_zh: system_is_chinese(), popups, hidden: standby, away: standby.then(Instant::now), unused: None, watch: Arc::default(),
         #[cfg(feature = "chromium")]
         elsewhere: None,
+        #[cfg(feature = "chromium")]
+        chromium: engine,
+        #[cfg(feature = "chromium")]
+        resting: false,
         #[cfg(debug_assertions)]
         occluded: false,
         #[cfg(windows)]
@@ -1786,16 +1827,12 @@ fn main() {
         #[cfg(target_os = "linux")]
         fixed,
     };
-    // 上次是自动退出的，就回到原来的页面。只用一次，页面有问题时下次不会再卡住。
     #[cfg(feature = "chromium")]
-    if let Some((id, url, at)) = app.config.last.take() {
-        if app.config.selected == Some(id) && updates::now().saturating_sub(at) < KEEP_PLACE { app.status.entry(id).or_default().resume = Some(url) }
-        app.save();
-    }
+    if !standby { app.take_place() }
     for m in &app.config.items { if app.icon_file(m.id).exists() { app.icons.insert(m.id, 0); } }
     #[cfg(target_os = "macos")]
     app.install_menu();
-    app.open_ui().expect("无法创建界面");
+    if !standby { app.open_ui().expect("无法创建界面") }
 
     #[cfg(target_os = "macos")]
     if let Some(ui) = &app.ui {
@@ -1822,6 +1859,7 @@ fn main() {
         match event {
             Event::NewEvents(StartCause::Init) => {
                 app.purge();
+                if standby { return }
                 app.fetch_missing_icons();
                 let first = app.config.selected.filter(|id| app.item(*id).is_some()).or(app.config.items.first().map(|m| m.id));
                 let error = app.select(first).err();
@@ -1830,7 +1868,7 @@ fn main() {
             Event::UserEvent(msg) => {
                 app.handle(msg);
                 #[cfg(feature = "chromium")]
-                if app.finished() { app.keep_place(); *flow = ControlFlow::Exit }
+                if app.finished() { app.keep_place(); app.resting = true; *flow = ControlFlow::Exit }
                 #[cfg(windows)]
                 if app.leaving { *flow = ControlFlow::Exit }
             }
@@ -1875,7 +1913,12 @@ fn main() {
                     // 先收起窗口，再慢慢收尾，免得看到转圈。
                     app.window.set_visible(false);
                     for (_, page) in app.views.drain() { page.close() }
-                    if let Some(engine) = engine.take() { engine.stop() }
+                    if let Some(engine) = app.chromium.take() { engine.stop() }
+                    // 原地换成新的自己，进程编号不变，程序坞图标就能留着。没成功就照常退出。
+                    if app.resting && let Ok(exe) = std::env::current_exe() {
+                        use std::os::unix::process::CommandExt;
+                        eprintln!("待机：{}", std::process::Command::new(exe).env(STANDBY_FLAG, "1").exec());
+                    }
                 }
             }
             _ => {}

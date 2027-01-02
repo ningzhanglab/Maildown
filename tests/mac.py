@@ -302,27 +302,59 @@ def sleeping():
 
 
 def leaving(a, draft):
-    """Chromium itself cannot be released, so some time after its window closes the app quits. Here that takes ten seconds."""
+    """Chromium itself cannot be released. So some time after its window closes, the app starts itself again without it.
+
+    Here that takes three seconds instead of three minutes."""
+    tool = HOME / "dock"
+    subprocess.run(["swiftc", "-O", Path(__file__).with_name("dock.swift"), "-o", tool], check=True)
     app = start(a, MAILDOWN_MINUTE="1")
     do(app, "page", "location.href = '/search'", 2)
+    subprocess.run(["open", "-a", "Finder"], check=False)
+    time.sleep(1)
+    watch = subprocess.Popen([tool, "local.maildown.cef"], stdout=subprocess.PIPE, text=True)
+    lines = []
+    threading.Thread(target=lambda: lines.extend(line.strip() for line in watch.stdout), daemon=True).start()
+    do(app, "hide", wait=0)
+    check("with the window closed, the page is released first", until(lambda: slept(a) >= 1 and pages() == 0, 9), (output[-4:], describe()))
+    check("then Chromium stops", until(lambda: any(line.startswith("STOPPED") for line in output), 20) and until(lambda: not helpers(), 10), (output[-4:], helpers()))
+    time.sleep(8)
+    check("the app is still there", app.poll() is None, app.poll())
+    print(f"::notice title=Dock while going to standby::{' | '.join(lines)}", flush=True)
+    print(f"::notice title=Memory in standby::{footprint(app.pid)}", flush=True)
+    check("it stays in the background", lines and lines[-1].endswith("front=Finder"), lines[-3:])
+    seen, begun = len(hits["/search"]), time.time()
+    subprocess.run(["open", APP.parents[2]], check=False)  # What a click in the Dock does.
+    check("it opens signed in at the same page", until(lambda: len(hits["/search"]) == seen + 1, 20) and hits["/search"][-1] == "who=a", (hits["/search"][-2:], output[-4:]))
+    print(f"::notice title=Opening from standby::{time.time() - begun:.1f} s until the page is asked for", flush=True)
+    time.sleep(3)
+    check("its window comes to the front", lines[-1].endswith("front=Maildown") and ask(app, "ui", "document.querySelectorAll('#list .box').length") == 1, lines[-3:])
+    check("the place is used only once", "last" not in config(), config())
+    shot("standby")
     do(app, "hide", wait=0)
     subprocess.run(["open", "-a", "Finder"], check=False)
-    check("with the window closed, the page is released first", until(lambda: slept(a) >= 1 and pages() == 0, 9), (output[-4:], describe()))
-    check("the app itself stays a while", app.poll() is None, app.poll())
-    check("then it quits", quits(app, 30) and app.poll() == 0, (app.poll(), output[-4:]))
-    stop(app)
-    seen, begun = len(hits["/search"]), time.time()
-    app = start(page="/search", MAILDOWN_MINUTE="1")
-    took = time.time() - begun - 2  # start() waits two seconds itself.
-    check("it opens signed in at the same page", len(hits["/search"]) == seen + 1 and hits["/search"][-1] == "who=a", hits["/search"][-2:])
-    check("the place is used only once", "last" not in config(), config())
-    print(f"::notice title=Opening again::{took:.1f} s until the page is asked for", flush=True)
+    check("it can go to standby again", until(lambda: len([line for line in output if line.startswith("STOPPED")]) >= 2 and not helpers(), 30), (output[-4:], helpers()))
+    time.sleep(3)
+    system_quit(app)
+    check("it quits from standby", quits(app), app.poll())
+    watch.kill()
     stop(app)
     app = start(draft, MAILDOWN_MINUTE="1")
     do(app, "hide", wait=0)
     subprocess.run(["open", "-a", "Finder"], check=False)
-    check("it does not quit while a draft is open", not quits(app, 15), output[-4:])
+    stopped = len([line for line in output if line.startswith("STOPPED")])
+    time.sleep(12)
+    check("a draft keeps it from standby", len([line for line in output if line.startswith("STOPPED")]) == stopped and bool(helpers()), output[-4:])
     stop(app)
+
+
+def helpers():
+    """Chromium's processes."""
+    return subprocess.run(["pgrep", "-f", "Maildown Helper"], capture_output=True, text=True).stdout.split()
+
+
+def footprint(pid):
+    text = subprocess.run(["sudo", "-n", "footprint", str(pid)], capture_output=True, text=True).stdout
+    return next((line.strip() for line in text.splitlines() if "Footprint:" in line), "unknown")
 
 
 def way_out():
