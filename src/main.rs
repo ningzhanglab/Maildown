@@ -677,7 +677,10 @@ impl App {
                 })
         };
         let builder = builder
-            .with_initialization_script_for_main_only(TOUCHED, false)
+            .with_initialization_script_for_main_only(TOUCHED, false);
+        #[cfg(windows)]
+        let builder = builder.with_initialization_script_for_main_only(win::NO_HANDLERS, false);
+        let builder = builder
             .with_bounds(self.page_bounds(id))
             .with_back_forward_navigation_gestures(true)
             .with_hotkeys_zoom(true)

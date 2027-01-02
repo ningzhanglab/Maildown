@@ -32,6 +32,8 @@ DATA = LOCAL / "Maildown"
 DATA.mkdir()
 SHOTS.mkdir(parents=True, exist_ok=True)
 WROTE = "<script>document.querySelector('textarea').dispatchEvent(new InputEvent('input', { bubbles: true }))</script>"
+# Like Outlook and Gmail, which ask to open all email links from now on.
+HANDLER = "<script>navigator.registerProtocolHandler('mailto', location.origin + '/to?%s'); fetch('/WHO-handler-' + (String(navigator.registerProtocolHandler).includes('native') ? 'asked' : 'ignored'))</script>"
 PAGES = {
     "/draft": "<title>Draft</title><textarea style='width:500px;height:200px'>An unfinished message</textarea>" + WROTE,
     "/blue": "<title>Blue</title><style>body{margin:0}</style><header style='background:#0f6cbd;height:48px'></header>Inbox",
@@ -42,7 +44,8 @@ PAGES = {
     "/bridge": "<title>Bridge</title><script>fetch('/bridge-' + typeof window.ipc); try { window.chrome?.webview?.postMessage(JSON.stringify({ do: 'collapse' })) } catch {}</script>",
     "/school": "<title>School</title><p>Sign in",
     "/passing": "<title>Passing</title><script>setTimeout(() => { location = 'http://127.0.0.1:PORT/inbox' }, 500)</script>",
-    "/ask": "<title>Ask</title><script>navigator.geolocation.getCurrentPosition(() => fetch('/place-given'), () => fetch('/place-refused')); Notification.requestPermission().then((a) => fetch('/notify-' + a))</script>",
+    "/handler": "<title>Handler</title>" + HANDLER.replace("WHO", "popup"),
+    "/ask": HANDLER.replace("WHO", "page") + "<title>Ask</title><script>navigator.geolocation.getCurrentPosition(() => fetch('/place-given'), () => fetch('/place-refused')); Notification.requestPermission().then((a) => fetch('/notify-' + a))</script>",
 }
 hits, output, failures = {}, [], []
 user32 = ctypes.windll.user32
@@ -384,6 +387,8 @@ def signing_in():
     do(app, "select", asks["id"], 0)
     until(lambda: "/place-refused" in hits and any("notify" in k for k in hits), 20)
     check("location and notifications are refused", "/place-refused" in hits and "/place-given" not in hits and any("notify" in k for k in hits) and "/notify-granted" not in hits, [line for line in output if "PERMISSION" in line] + [k for k in hits if "notify" in k])
+    do(app, "page", "(window.open('/handler', '', 'width=500,height=400'), 1)", 0)
+    check("asking to open all email links does nothing", until(lambda: "/page-handler-ignored" in hits and "/popup-handler-ignored" in hits, 15), [k for k in hits if "handler" in k])
     stop(app)
 
 

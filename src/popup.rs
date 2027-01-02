@@ -92,6 +92,7 @@ impl Popups {
             use {crate::win::Common, wry::WebViewBuilderExtWindows};
             // 与打开它的网页用同一份登录数据。
             WebViewBuilder::new().common().with_environment(features.opener.environment.clone()).with_profile_name(crate::win::profile_name(mailbox))
+                .with_initialization_script_for_main_only(crate::win::NO_HANDLERS, false)
         };
         #[cfg(not(windows))]
         let builder = WebViewBuilder::new().with_user_agent(&self.agent).with_permission_handler(|_| PermissionResponse::Deny);

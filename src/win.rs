@@ -50,6 +50,10 @@ const LOOPBACK_NETWORK: COREWEBVIEW2_PERMISSION_KIND = COREWEBVIEW2_PERMISSION_K
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MUTEX: &str = "Local\\Maildown-2c1f8a";
 
+/// 网页申请以后由它打开邮件链接时，浏览器会弹出提示，而且不经过下面的权限通知。让申请直接无效，就不会弹。
+/// 邮件链接本来就交给系统的默认邮件软件。
+pub const NO_HANDLERS: &str = "if (window.Navigator?.prototype.registerProtocolHandler) Navigator.prototype.registerProtocolHandler = function () {}";
+
 type LoginSeen = Rc<Cell<Option<Instant>>>;
 
 pub trait Common: Sized {
