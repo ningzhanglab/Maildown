@@ -289,6 +289,13 @@ pub fn about(window: &Window, zh: bool) {
     unsafe { MessageBoxW(Some(handle(window)), &HSTRING::from(body), &HSTRING::from(if zh { "关于 Maildown" } else { "About Maildown" }), MB_OK) };
 }
 
+/// 有没写完的内容或正在下载时，问一句要不要退出。默认是不退出。
+pub fn confirm_leaving(window: &Window, zh: bool) -> bool {
+    let body = if zh { "有没写完的内容，或有文件正在下载。现在退出可能会丢失。\n\n仍要退出吗？" }
+        else { "You have an unfinished message or a download in progress. It may be lost if you exit now.\n\nExit anyway?" };
+    unsafe { MessageBoxW(Some(handle(window)), &HSTRING::from(body), w!("Maildown"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES }
+}
+
 /// 已经开着一个时，把它的窗口叫到前面。两个一起开会互相覆盖设置。
 pub fn already_running() -> bool {
     unsafe {

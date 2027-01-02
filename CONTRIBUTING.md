@@ -35,6 +35,8 @@ The app is written to `dist/Maildown.app`. `scripts/cross-build.sh` builds the s
 
 The app was first called MailShelf. Its settings folder (`~/Library/Application Support/MailShelf`) and bundle identifier keep that name on purpose, because changing them would lose existing mailboxes and sign-ins.
 
+On Windows, `cargo build --release --locked` writes `target/release/maildown.exe`, which needs no other files. Code that only Windows uses is in `src/win.rs`.
+
 ## Releasing
 
 Only a maintainer decides when to release.
@@ -65,6 +67,15 @@ codesign --force --sign - dist/Maildown.app
 python3 tests/mac.py
 ```
 
-GitHub runs both for every pull request. They use a fake mailbox, so they do not cover real Outlook or Gmail sign-in, nor menus, window controls and downloads. Check those by hand on a Mac and say so in the pull request.
+On Windows, with Rust and the Visual Studio C++ build tools:
+
+```sh
+cargo test --locked
+cargo build --locked
+python -m pip install pillow
+python tests/windows.py
+```
+
+GitHub runs all three for every pull request. They use a fake mailbox, so they do not cover real Outlook or Gmail sign-in, nor menus, window controls and downloads. Check those by hand on a Mac and say so in the pull request.
 
 When you add interface text, add it to both `zh` and `en` in `ui/app.js`. Menu text is in `build_menu` in `src/main.rs`.

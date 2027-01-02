@@ -70,6 +70,14 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         if self.path in ("/a", "/b"):
             self.send_header("Set-Cookie", f"who={self.path[1]}; Max-Age=99999")
+        if self.path == "/slow":
+            self.send_header("Content-Disposition", f'attachment; filename="slow-{ATTACHMENT}"')
+            self.end_headers()
+            for _ in range(60):
+                self.wfile.write(b"x" * 1000)
+                self.wfile.flush()
+                time.sleep(.5)
+            return
         if self.path == "/attachment":
             self.send_header("Content-Disposition", f'attachment; filename="{ATTACHMENT}"')
         self.end_headers()
@@ -314,6 +322,47 @@ def sleeping():
     stop(app)
 
 
+def dialog(app):
+    """The question shown before quitting."""
+    found = []
+    kind = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+    def each(handle, _):
+        pid = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(ctypes.c_void_p(handle), ctypes.byref(pid))
+        name = ctypes.create_unicode_buffer(50)
+        user32.GetClassNameW(ctypes.c_void_p(handle), name, 50)
+        if pid.value == app.pid and name.value == "#32770" and user32.IsWindowVisible(ctypes.c_void_p(handle)):
+            found.append(ctypes.c_void_p(handle))
+        return True
+    user32.EnumWindows(kind(each), 0)
+    return found[0] if found else None
+
+
+def leaving():
+    IDYES, IDNO = 6, 7
+    app = start(mailbox("/draft"), mailbox("/a"))
+    main = window(app)
+    user32.PostMessageW(main, 0x10, 0, 0)
+    check("closing with a draft asks first", until(lambda: dialog(app), 8) and app.poll() is None, app.poll())
+    shot("leaving")
+    default = user32.SendMessageW(dialog(app), 0x400, 0, 0) & 0xFFFF
+    check("the default is to stay", default == IDNO, default)
+    user32.PostMessageW(dialog(app), 0x111, IDNO, 0)
+    check("No keeps the app and the draft", until(lambda: not dialog(app), 5) and app.poll() is None
+          and ask(app, "page", "document.querySelector('textarea').value") == "An unfinished message")
+    user32.PostMessageW(main, 0x10, 0, 0)
+    until(lambda: dialog(app), 8)
+    user32.PostMessageW(dialog(app), 0x111, IDYES, 0)
+    check("Yes quits", until(lambda: app.poll() is not None, 10), app.poll())
+    stop(app)
+    app = start(mailbox("/a"))
+    do(app, "page", "location.href = '/slow'", 3)
+    close_window(app)
+    check("closing during a download asks first", until(lambda: dialog(app), 8) and app.poll() is None, (app.poll(), output[-3:]))
+    stop(app)
+
+
 def recovering():
     a = mailbox("/a")
     app = start(a)
@@ -373,7 +422,7 @@ def memory():
         stop(app)
 
 
-groups = (sign_ins, links, signing_in, failing, sleeping, recovering, habits, updates)
+groups = (sign_ins, links, signing_in, failing, sleeping, leaving, recovering, habits, updates)
 if "memory" in sys.argv:
     groups = (memory,)
 for group in groups:

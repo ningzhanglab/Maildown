@@ -219,6 +219,12 @@ enum Msg {
     /// 网页关掉了自己。
     #[cfg(windows)]
     Closed(Uuid),
+    /// 关窗口前问网页的结果：第几次问，以及可不可以放心关掉。
+    #[cfg(windows)]
+    MayClose(u64, bool),
+    /// 转交给浏览器后，看看邮箱有没有真的退回来。
+    #[cfg(windows)]
+    CheckReturn(Uuid),
     /// 整个浏览器退出了，附上它的进程编号。
     #[cfg(windows)]
     EngineGone(u32),
@@ -250,6 +256,12 @@ struct App {
     /// 浏览器主进程的编号，以及它上次意外退出的时间。
     #[cfg(windows)]
     engine: (u32, Option<Instant>),
+    /// 关窗口前正在问网页：第几次问，还差几个没回答。
+    #[cfg(windows)]
+    asking: (u64, usize),
+    /// 可以退出了。
+    #[cfg(windows)]
+    leaving: bool,
     /// 测试时假装没在用这个软件。
     #[cfg(all(windows, debug_assertions))]
     idle: bool,
@@ -959,6 +971,11 @@ impl App {
             if let Some(view) = self.views.get(&id) {
                 let _ = if view.can_go_back().unwrap_or(false) { view.go_back() } else { view.load_url(&home) };
             }
+            #[cfg(windows)]
+            {
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || { std::thread::sleep(BOUNCE); let _ = proxy.send_event(Msg::CheckReturn(id)); });
+            }
             return false;
         }
         s.place = Some(now);
@@ -1047,6 +1064,34 @@ impl App {
             }
             Err(e) => eprintln!("清除登录数据：{e}"),
         }
+    }
+
+    /// 关窗口：有草稿或正在下载时先问你，没有就直接退出。
+    #[cfg(windows)]
+    fn ask_to_leave(&mut self) {
+        // 上一次还没问完。
+        if self.asking.1 > 0 { return }
+        self.asking.0 += 1;
+        let round = self.asking.0;
+        if self.status.values().any(|s| s.downloads > 0) { return self.confirm_leaving() }
+        let proxy = self.proxy.clone();
+        let reply = move |answer: String| { let _ = proxy.send_event(Msg::MayClose(round, answer == "\"safe\"")); };
+        let mut waiting = self.popups.ask(reply.clone());
+        for (id, view) in &self.views {
+            let Some(script) = self.status.get(id).and_then(Status::question) else { continue };
+            waiting += 1;
+            if view.evaluate_script_with_callback(&script, reply.clone()).is_err() { reply(String::new()) }
+        }
+        if waiting == 0 { self.leaving = true; return }
+        self.asking.1 = waiting;
+        // 网页一直不回答，就当作有没写完的内容。
+        std::thread::spawn(move || { std::thread::sleep(Duration::from_secs(2)); reply(String::new()) });
+    }
+
+    #[cfg(windows)]
+    fn confirm_leaving(&mut self) {
+        self.asking.1 = 0;
+        self.leaving = win::confirm_leaving(&self.window, self.zh());
     }
 
     /// 整个浏览器意外退出后重新打开界面和正在看的邮箱。短时间内又退出的，邮箱先不打开。
@@ -1386,6 +1431,23 @@ impl App {
                 if !self.cleaning() { note = Some(json!(["cleaned", ""])) }
             }
             #[cfg(windows)]
+            Msg::MayClose(round, safe) => {
+                if round != self.asking.0 || self.asking.1 == 0 { return }
+                if !safe { self.confirm_leaving() } else {
+                    self.asking.1 -= 1;
+                    self.leaving = self.asking.1 == 0;
+                }
+                return
+            }
+            #[cfg(windows)]
+            Msg::CheckReturn(id) => {
+                let Some(home) = self.item(id).map(|m| m.url.clone()) else { return };
+                let (Some(view), Some(s)) = (self.views.get(&id), self.status.get(&id)) else { return };
+                // Chromium 偶尔会停在别的网站，没有退回来。
+                if s.place == Some(Place::Mail) && view.url().is_ok_and(|url| place(&url, &home) != Place::Mail) { let _ = view.load_url(&home); }
+                return
+            }
+            #[cfg(windows)]
             Msg::Closed(id) => {
                 self.popups.close_all(id);
                 self.release(id);
@@ -1560,6 +1622,10 @@ fn main() {
         erased: HashSet::new(),
         #[cfg(windows)]
         engine: (0, None),
+        #[cfg(windows)]
+        asking: (0, 0),
+        #[cfg(windows)]
+        leaving: false,
         #[cfg(all(windows, debug_assertions))]
         idle: false,
         icons: HashMap::new(),
@@ -1607,6 +1673,8 @@ fn main() {
                 app.handle(msg);
                 #[cfg(feature = "chromium")]
                 if app.finished() { *flow = ControlFlow::Exit }
+                #[cfg(windows)]
+                if app.leaving { *flow = ControlFlow::Exit }
             }
             #[cfg(target_os = "macos")]
             Event::Reopen { .. } => {
@@ -1630,7 +1698,13 @@ fn main() {
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.layout(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 app.remember_size();
+                #[cfg(windows)]
+                {
+                    app.ask_to_leave();
+                    if app.leaving { *flow = ControlFlow::Exit }
+                }
                 // Mac 习惯：关窗口只是隐藏，Command + Q 才退出。
+                #[cfg(not(windows))]
                 if cfg!(target_os = "macos") { app.hide() } else { *flow = ControlFlow::Exit }
             }
             Event::LoopDestroyed => {

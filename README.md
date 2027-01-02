@@ -43,6 +43,22 @@ Maildown hasn’t been notarized by Apple. Try opening it once. If macOS blocks 
 
 This adds an exception for Maildown only. Leave your Mac’s security protections on. If macOS reports that the app is damaged or contains malware, stop the installation. See [Apple’s guide](https://support.apple.com/en-us/102445).
 
+## Windows version (trial)
+
+For **64-bit Windows 10 and Windows 11**. Mail pages are shown by the WebView2 that comes with Windows, so the download is small and the engine is updated with Windows. During the trial it isn’t on the Releases page, only among this project’s test results.
+
+1. Download `Maildown-Windows.zip`, right-click it and choose **Extract All**.
+2. Put the extracted **Maildown** folder where you like and double-click **Maildown.exe** inside.
+
+**What if you see “Windows protected your PC”?** Maildown isn’t code-signed yet, so SmartScreen warns you. If you’re sure the file came from this project, choose **More info → Run anyway**. After that it opens directly. If Windows reports a virus, stop. On a PC managed by a school or company the option may be missing; ask your administrator.
+
+Differences from the Mac version:
+
+- The menu is behind the button at the top left of the sidebar.
+- Shortcuts use `Ctrl` instead of `⌘`, such as `Ctrl+1` through `Ctrl+9` to switch mailboxes.
+- Closing the window quits the app. If you have an unfinished message or a download in progress, it asks first.
+- Mailboxes and sign-in data are stored in `%LOCALAPPDATA%\Maildown`.
+
 ## Add a mailbox
 
 Click **Add mailbox**, choose the account type, give it a name you’ll recognize and click **Add**. Check the domain on the sign-in page, then sign in as usual.

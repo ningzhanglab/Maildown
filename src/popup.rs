@@ -185,6 +185,14 @@ impl Popups {
     pub fn any(&self, mailbox: Uuid) -> bool { self.open.borrow().values().any(|p| p.mailbox == mailbox) }
     pub fn close_all(&self, mailbox: Uuid) { self.close_where(|p| p.mailbox == mailbox) }
 
+    /// 问每个弹窗有没有没写完的内容，返回问了几个。
+    #[cfg(windows)]
+    pub fn ask(&self, reply: impl Fn(String) + Clone + Send + 'static) -> usize {
+        let open = self.open.borrow();
+        let asked = open.values().filter_map(|p| Some((p, crate::question(p.place)?)));
+        asked.map(|(p, script)| if p.view.evaluate_script_with_callback(&script, reply.clone()).is_err() { reply(String::new()) }).count()
+    }
+
     /// 网页自己调用了 window.close()。
     #[cfg(target_os = "macos")]
     pub fn close_view(&self, view: usize) { self.close_where(|p| crate::mac::address(&p.view) == view) }
